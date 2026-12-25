@@ -156,6 +156,8 @@ priv fn run() -> u8 needs {
 
 /// Runs the window until it is closed or asked to quit. Ends the process itself, so that leaving
 /// never waits for a scan or a git call in progress.
+const REPRESENT_NS: u64 = 2_000_000_000
+
 priv fn event_loop(
     mut sh: ui.Window,
     mut s: State,
@@ -172,6 +174,7 @@ priv fn event_loop(
     let live: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let timer = std.time.Timer.start()
     let pending = 0u64
+    let presented_at = 0u64
     let quit = false
     scope {
         let workers = fork {
@@ -288,7 +291,13 @@ priv fn event_loop(
                 w.invalidate()
             }
             let kind = w.step_host_with(s, mut sh, draw)
-            sh.present(mut w, kind, w.wants_frame())
+            // A frame nobody changed is not drawn again, except now and then in case the window
+            // system lost it (uncovered windows are not always announced).
+            let now = timer.elapsed_ns()
+            if !(kind is .Idle) || w.wants_frame() || now >= presented_at + REPRESENT_NS {
+                sh.present(mut w, kind, w.wants_frame())
+                presented_at = now
+            }
             if take_focus(mut s) is .Some(id) {
                 w.input_with(mut s, ui.Input.Focus { id }, draw, on)
             }

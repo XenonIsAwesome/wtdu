@@ -51,7 +51,7 @@ pub fn columns(width: f32) -> Columns {
     let branch = end - (if wide { 150.0 } else { 92.0 })
     let dirty = branch - 22.0
     let flag = dirty - 22.0
-    let files = flag - 52.0
+    let files = flag - 64.0
     let percent = files - (if wide { 110.0 } else { 66.0 })
     let size = percent - 74.0
     Columns { size, percent, files, flag, dirty, branch, end }

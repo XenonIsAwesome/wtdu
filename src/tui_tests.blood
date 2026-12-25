@@ -168,3 +168,46 @@ test "tui: live updates keep the selection; removal is blocked during a scan" {
         assert app.board.wts.len() == 0
     }
 }
+
+test "tui: a long removal list scrolls and keeps the count and prompt on screen" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.screen = .ConfirmRemove
+        app.lines = ["Remove 30 worktree(s)?"]
+        for i in 0u64..30u64 { app.lines.push("~/wt$i") }
+        app.lines.push("(2 marked row(s) hidden by filters are left alone)")
+        app.lines.push("(git worktree remove)")
+        app.box_layout(1, 2)
+        let text = screen_of(mut app, 80, 24)
+        assert text.contains("Remove 30 worktree(s)?") && text.contains("hidden by filters")
+        assert text.contains("y = yes") && text.contains("up/down to scroll")
+        assert text.contains("~/wt0") && !text.contains("~/wt29")
+        for _ in 0u64..40u64 { key(mut app, terminal.KEY_DOWN) }
+        assert app.screen == .ConfirmRemove
+        let end = screen_of(mut app, 80, 24)
+        assert end.contains("~/wt29") && end.contains("Remove 30 worktree(s)?") && end.contains("y = yes")
+    }
+}
+
+test "tui: help reaches its last line on an 80x24 screen" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("h")
+        assert screen_of(mut app, 80, 24).contains("up/down to scroll")
+        for _ in 0u64..40u64 { key(mut app, terminal.KEY_DOWN) }
+        assert screen_of(mut app, 80, 24).contains("M modified or untracked files")
+        app.type_keys("x")
+        assert app.screen == .List
+    }
+}
+
+test "tui: long lines wrap instead of being cut" {
+    assert wrap("git: fatal: '/a/b' contains files", 12) == ["git: fatal:", "'/a/b'", "contains", "files"]
+    assert wrap("abcdefgh", 3) == ["abc", "def", "gh"]
+    assert wrap("", 5) == [" "]
+}
+
+test "tui: reverse rows are padded to the full width" {
+    assert pad("ab", 4) == "ab  "
+    assert pad("abcd", 2) == "abcd"
+}

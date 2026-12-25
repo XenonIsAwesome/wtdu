@@ -8,6 +8,25 @@ scanned directory), measures them, and lists them largest first. It needs `git` 
 
 ## Install
 
+Linux and macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/XenonIsAwesome/wtdu/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/XenonIsAwesome/wtdu/main/install.ps1 | iex
+```
+
+The scripts pick the archive for your OS and CPU, check it against the release's `SHA256SUMS.txt`,
+and install `wtdu` to `~/.local/bin` (`/usr/local/bin` as root) or
+`%LOCALAPPDATA%\Programs\wtdu`, adding that directory to your `PATH` if needed. Set `WTDU_VERSION`,
+`WTDU_INSTALL_DIR` or `WTDU_NO_MODIFY_PATH` to change what they do.
+
+### By hand
+
 Download the archive for your platform from the
 [releases page](https://github.com/XenonIsAwesome/wtdu/releases), check it against `SHA256SUMS.txt`,
 unpack it and put `wtdu` (`wtdu.exe`) on your `PATH`.
@@ -75,6 +94,8 @@ errors, 130 when a non-interactive run is interrupted with Ctrl-C.
 | `h`, F1 | Help |
 | `q` | Quit |
 
+When a popup does not fit the screen, the arrow keys (or `j`/`k`, PgUp/PgDn) scroll it.
+
 Row: size, `+` if marked, size bar, flag (`*` main checkout, `!` missing, `L` locked, `B` bare),
 status (`M` modified or untracked files, `?` unknown or not checked yet), path, branch.
 
@@ -130,6 +151,7 @@ New: results appear while the scan runs (no loading screen), multi-select remova
 Changed:
 
 - Patterns are PCRE, not Python `re`. Ordinary expressions behave the same.
+- Popups wrap long lines and scroll when they do not fit, instead of being cut off.
 - `d` is refused until discovery and the row's measurement have finished.
 - Forcing with `-f -f` is offered when git says the working tree is locked, not whenever its message
   contains the word "locked" (which a path can).

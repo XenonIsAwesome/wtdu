@@ -131,6 +131,9 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
     status
 }
 
+/// How many scans can be in flight: the current one and superseded ones still waiting for git.
+priv const SCANNERS: u64 = 4
+
 priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
@@ -164,13 +167,17 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
     }
     let status: u8 = 0
     scope {
+        // Several scanners share the queue: a rescan must not wait for the git calls of the scan it
+        // replaces, which gives up as soon as they return.
         let scanner = fork {
-            loop {
-                try {
-                    let next = requests.recv()?
-                    run_scan(next, live, events, .Some(waker))
-                } catch {
-                    std.sync.ChannelClosed { .. } => { break }
+            let _ = std.tasks.run_workers(SCANNERS) { _ =>
+                loop {
+                    try {
+                        let next = requests.recv()?
+                        run_scan(next, live, events, .Some(waker))
+                    } catch {
+                        std.sync.ChannelClosed { .. } => { break }
+                    }
                 }
             }
         }

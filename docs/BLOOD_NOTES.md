@@ -10,6 +10,7 @@ needed.
 | `std.sys.Command` captures output and gives children no stdin; `pkg/tui` has no suspend. | The shell key leaves `tui.run`, runs the shell with `std.sys.run_raw_inherit`, and starts the UI again with the same state. The spec expected FFI here; std is enough. |
 | `tui.Runtime`'s default theme paints its own background. | The theme is replaced with one that keeps the terminal's colors. |
 | Linear values (`Signals` watcher, `Sink`, `Mutex`) cannot be captured by a fork. | Ctrl-C is watched on the main thread while the scan runs in a fork; events go over a borrowed `std.sync.Channel`. |
+| A fork started inside a loop cannot take the value that loop iteration received. | A fixed set of scanner workers share the request queue, so a rescan starts while the superseded scan still waits for git. |
 | Closures that capture cannot be stored. | Callbacks are passed straight into calls. |
 | `setup-blood` supports only macOS arm64 and Linux x86-64. | CI runs Blood's `install.sh` / `install.ps1` (`.github/actions/install-blood`). |
 | No compiler release for Windows ARM64. | Cross-compiled on x86-64 Windows, smoke-tested on an ARM runner. |

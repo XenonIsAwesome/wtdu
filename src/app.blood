@@ -50,6 +50,12 @@ pub struct App {
     pub input: str = ""
     pub title: str = ""
     pub lines: Vec<str> = []
+    /// Leading and trailing `lines` of a box that stay on screen while the rest scrolls.
+    pub first: u64 = 0
+    pub pin: u64 = 0
+    pub scroll: u64 = 0
+    /// Set by the last frame when the box did not fit: the arrow keys then scroll it.
+    pub overflow: bool = false
     pub removal: Removal = Removal {}
     pub shell_dir: str = ""
     /// Why the terminal loop was asked to stop.
@@ -122,6 +128,15 @@ pub fn App.popup(mut a: App, title: str, move lines: Vec<str>) {
     a.screen = .Popup
     a.title = title.clone()
     a.lines = lines
+    a.box_layout(0, 0)
+}
+
+/// Resets scrolling for a new box whose first `first` and last `pin` lines must stay visible.
+pub fn App.box_layout(mut a: App, first: u64, pin: u64) {
+    a.first = first
+    a.pin = pin
+    a.scroll = 0
+    a.overflow = false
 }
 
 /// Count and total size of the marked rows.

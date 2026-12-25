@@ -25,8 +25,9 @@ pub fn Board.apply(mut b: Board, ev: ScanEvent) {
         .Walking { scan, dirs, found } => {
             if scan != b.scan { return }
             b.phase = .Walking
-            b.dirs = dirs
-            b.found = found
+            // Walkers report independently, so counts can arrive out of order.
+            if dirs > b.dirs { b.dirs = dirs }
+            if found > b.found { b.found = found }
         }
         .Querying { scan, done, total } => {
             if scan != b.scan { return }

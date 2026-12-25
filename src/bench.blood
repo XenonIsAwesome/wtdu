@@ -1,0 +1,53 @@
+namespace wtdu
+
+/// One figure of `--bench`, named as in its JSON.
+pub struct BenchNumber {
+    pub name: str
+    pub value: u64
+}
+
+/// The figures in the order both outputs print them. Times are in microseconds.
+pub fn bench_numbers(s: ScanStats, worktrees: u64, total_bytes: u64) -> Vec<BenchNumber> {
+    [
+        BenchNumber { name: "cpus", value: s.cpus },
+        BenchNumber { name: "jobs", value: s.jobs },
+        BenchNumber { name: "directories", value: s.dirs },
+        BenchNumber { name: "repositories", value: s.repos },
+        BenchNumber { name: "worktrees", value: worktrees },
+        BenchNumber { name: "total_bytes", value: total_bytes },
+        BenchNumber { name: "first_result_us", value: s.first_ns / 1000 },
+        BenchNumber { name: "discovery_us", value: s.walk_ns / 1000 },
+        BenchNumber { name: "git_list_us", value: s.query_ns / 1000 },
+        BenchNumber { name: "measure_us", value: s.measure_ns / 1000 },
+        BenchNumber { name: "total_us", value: s.total_ns / 1000 },
+    ]
+}
+
+pub fn bench_json(numbers: Vec<BenchNumber>) -> str {
+    let out = "{\"schema_version\":1"
+    for n in numbers { out.push(",\"${n.name}\":${n.value}") }
+    out.push("}\n")
+    out
+}
+
+/// Microseconds as milliseconds with one decimal.
+priv fn millis(us: u64) -> str { "${us / 1000}.${(us % 1000) / 100} ms" }
+
+pub fn bench_text(numbers: Vec<BenchNumber>, auto: bool) -> str {
+    let out = ""
+    for n in numbers {
+        let line: str = if n.name.ends_with("_us") {
+            let label: str = n.name[0..n.name.len() - 3].clone()
+            "${label.replace("_", " ")}: ${millis(n.value)}"
+        } else if n.name == "total_bytes" {
+            "total size: ${fmt_size_trimmed(n.value)} (${n.value} bytes)"
+        } else if n.name == "jobs" {
+            "jobs: ${n.value} (${if auto { "chosen" } else { "--jobs" }})"
+        } else {
+            "${n.name}: ${n.value}"
+        }
+        out.push(line)
+        out.push("\n")
+    }
+    out
+}

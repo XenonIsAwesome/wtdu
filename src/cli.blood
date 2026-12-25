@@ -6,6 +6,8 @@ pub struct Options {
     pub json: bool = false
     pub help: bool = false
     pub version: bool = false
+    pub bench: bool = false
+    pub jobs: u64 = 0
     pub excludes: Vec<str> = []
     pub no_default_excludes: bool = false
     pub filters: Filters = Filters {}
@@ -16,7 +18,7 @@ pub struct UsageError {
 }
 
 pub fn usage_line() -> str {
-    "usage: wtdu [-h] [--version] [-o] [--json] [-e NAME] [--no-default-excludes] [-f REGEX] [--no-bare] [--missing] [--locked] [--linked] [dirs ...]"
+    "usage: wtdu [-h] [--version] [-o] [--json] [--bench] [-j N] [-e NAME] [--no-default-excludes] [-f REGEX] [--no-bare] [--missing] [--locked] [--linked] [dirs ...]"
 }
 
 pub fn help_text() -> str {
@@ -33,6 +35,9 @@ pub fn help_text() -> str {
         "  --version             print the version, compiler, OS and CPU, and exit",
         "  -o, --text            print a plain text list instead of the interactive UI",
         "  --json                print one JSON object instead of the interactive UI",
+        "  --bench               scan, then print timings instead of the list (--json for JSON)",
+        "  -j N, --jobs N        directory scanning threads, up to 32 (default: chosen by the CPUs",
+        "                        and the size of the search)",
         "  -e NAME, --exclude NAME",
         "                        additional directory name to skip while scanning (repeatable)",
         "  --no-default-excludes",
@@ -54,7 +59,7 @@ pub fn help_text() -> str {
 priv fn long_names() -> Vec<str> {
     [
         "--help", "--version", "--text", "--json", "--exclude", "--no-default-excludes",
-        "--filter", "--no-bare", "--missing", "--locked", "--linked",
+        "--filter", "--no-bare", "--missing", "--locked", "--linked", "--bench", "--jobs",
     ]
 }
 
@@ -70,13 +75,30 @@ priv fn long_option(name: str) -> str fails { UsageError } {
     fail UsageError { message: "unrecognized arguments: $name" }
 }
 
-priv fn takes_value(name: str) -> bool { name == "--exclude" || name == "--filter" }
+priv fn takes_value(name: str) -> bool { name == "--exclude" || name == "--filter" || name == "--jobs" }
 
-priv fn set_flag(mut o: Options, name: str, value: str) {
+/// A whole number of 1 or more, for `--jobs`.
+priv fn job_count(value: str) -> u64 fails { UsageError } {
+    let n: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < '0' || c > '9' || n > 100_000 {
+            n = 0
+            break
+        }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n == 0 { fail UsageError { message: "argument --jobs: expected a number of 1 or more, got '$value'" } }
+    n
+}
+
+priv fn set_flag(mut o: Options, name: str, value: str) fails { UsageError } {
     if name == "--help" { o.help = true }
     else if name == "--version" { o.version = true }
     else if name == "--text" { o.text = true }
     else if name == "--json" { o.json = true }
+    else if name == "--bench" { o.bench = true }
+    else if name == "--jobs" { o.jobs = job_count(value)? }
     else if name == "--exclude" { o.excludes.push(value.clone()) }
     else if name == "--no-default-excludes" { o.no_default_excludes = true }
     else if name == "--filter" { o.filters.add_pattern(value) }
@@ -118,15 +140,15 @@ pub fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
             let full = long_option(name)?
             if takes_value(full) {
                 match inline {
-                    .Some(v) => set_flag(mut o, full, v)
+                    .Some(v) => { set_flag(mut o, full, v)? }
                     .None => {
-                        set_flag(mut o, full, value_after(args, i, full)?)
+                        set_flag(mut o, full, value_after(args, i, full)?)?
                         skip = true
                     }
                 }
             } else {
                 if inline is .Some(v) { fail UsageError { message: "argument $full: ignored explicit argument '$v'" } }
-                set_flag(mut o, full, "")
+                set_flag(mut o, full, "")?
             }
         } else {
             // A cluster of short options; a value option takes the rest of the word.
@@ -136,13 +158,13 @@ pub fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
                 at += 1
                 if c == 'h' { o.help = true }
                 else if c == 'o' { o.text = true }
-                else if c == 'e' || c == 'f' {
-                    let name: str = if c == 'e' { "--exclude" } else { "--filter" }
+                else if c == 'e' || c == 'f' || c == 'j' {
+                    let name: str = if c == 'e' { "--exclude" } else if c == 'f' { "--filter" } else { "--jobs" }
                     if at < a.len() {
                         let rest: str = if a.byte(at) == '=' { a[at + 1..].clone() } else { a[at..].clone() }
-                        set_flag(mut o, name, rest)
+                        set_flag(mut o, name, rest)?
                     } else {
-                        set_flag(mut o, name, value_after(args, i, name)?)
+                        set_flag(mut o, name, value_after(args, i, name)?)?
                         skip = true
                     }
                     break

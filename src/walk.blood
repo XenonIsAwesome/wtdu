@@ -1,0 +1,146 @@
+namespace wtdu
+
+/// Directories walked on one thread before deciding how many jobs the rest deserves.
+pub const PROBE_DIRS: u64 = 256
+/// The most walkers; `--jobs` is clamped to it too.
+pub const MAX_JOBS: u64 = 32
+/// Reading directories mostly waits on the disk when the cache is cold, so more walkers than
+/// CPUs pay off (see the benchmarks in README.md), up to this many per CPU and in all.
+priv const JOBS_PER_CPU: u64 = 4
+priv const AUTO_JOBS: u64 = 16
+
+/// How many walkers to run. `requested` (`--jobs`) wins when it is not 0. Otherwise the size of
+/// the search decides, up to what the machine can use: `waiting` is how many directories are
+/// still to be read after the probe, each a branch a walker can take on its own.
+pub fn walk_jobs(requested: u64, cpus: u64, waiting: u64) -> u64 {
+    if requested > 0 { return if requested > MAX_JOBS { MAX_JOBS } else { requested } }
+    // A tree the probe nearly finished is not worth a second thread.
+    if waiting < 2 { return 1 }
+    let by_cpu: u64 = if cpus < 1 { JOBS_PER_CPU } else if cpus > AUTO_JOBS { AUTO_JOBS } else { cpus * JOBS_PER_CPU }
+    let most: u64 = if by_cpu > AUTO_JOBS { AUTO_JOBS } else { by_cpu }
+    if waiting < most { waiting } else { most }
+}
+
+/// What the walkers share.
+pub struct Walk {
+    pub work: std.sync.Channel<Vec<str>>
+    pub candidates: std.sync.Channel<str>
+    /// Directories queued or being read; the walk is over when it reaches 0.
+    pub pending: std.sync.Atomic<u64>
+    pub idle: std.sync.Atomic<u64>
+    pub dirs: std.sync.Atomic<u64>
+    pub found: std.sync.Atomic<u64>
+}
+
+priv fn send_batch(work: std.sync.Channel<Vec<str>>, move batch: Vec<str>) {
+    match move work.try_send(move batch) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+}
+
+/// Reads one directory: counts it and reports it when it is a repository. Returns where to go next.
+priv fn step(dir: str, req: ScanRequest, sep: str, w: Walk) -> Vec<str> needs { std.sys.Fs } {
+    let v = visit(dir, req.excludes, sep)
+    if v.candidate {
+        w.found.fetch_add(1, std.sync.Ordering.AcqRel)
+        match move w.candidates.try_send(dir.clone()) {
+            .Ok(_) => {}
+            .Err(_) => {}
+        }
+    }
+    let children: Vec<str> = []
+    for c in v.children { children.push(c.clone()) }
+    children
+}
+
+priv fn report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>, waker: Option<terminal.Waker>) needs { terminal.TermWakeSys } {
+    publish(events, waker, .Walking {
+        scan
+        dirs: w.dirs.load(std.sync.Ordering.Acquire)
+        found: w.found.load(std.sync.Ordering.Acquire)
+    })
+}
+
+/// Walks breadth first from the roots until `PROBE_DIRS` are read or nothing is left, then hands
+/// what is left to the walkers, one share each. Returns how many walkers to run.
+pub fn probe(req: ScanRequest, sep: str, w: Walk, cpus: u64) -> u64 needs { std.sys.Fs } {
+    let queue: Vec<str> = []
+    for r in req.roots { queue.push(r.clone()) }
+    let at: u64 = 0
+    while at < queue.len() && at < PROBE_DIRS {
+        for child in step(queue[at].clone(), req, sep, w) { queue.push(child.clone()) }
+        at += 1
+    }
+    w.dirs.store(at, std.sync.Ordering.Release)
+    let waiting = queue.len() - at
+    let jobs = walk_jobs(req.jobs, cpus, waiting)
+    w.pending.store(waiting, std.sync.Ordering.Release)
+    for job in 0..jobs {
+        let share: Vec<str> = []
+        let i = at + job
+        while i < queue.len() {
+            share.push(queue[i].clone())
+            i += jobs
+        }
+        if share.len() > 0 { send_batch(w.work, move share) }
+    }
+    if waiting == 0 { std.sync.Channel.close(w.work) }
+    jobs
+}
+
+/// One walker: reads its own directories depth first, and gives half of them away when another
+/// walker has run out. Returns when the whole walk is done or the scan has been replaced.
+pub fn walker(
+    req: ScanRequest,
+    sep: str,
+    w: Walk,
+    live: std.sync.Atomic<u64>,
+    events: std.sync.Channel<ScanEvent>,
+    waker: Option<terminal.Waker>,
+) needs { std.sys.Fs, terminal.TermWakeSys } {
+    let local: Vec<str> = []
+    loop {
+        if local.len() == 0 {
+            w.idle.fetch_add(1, std.sync.Ordering.AcqRel)
+            let closed = false
+            try {
+                local = w.work.recv()?
+            } catch {
+                std.sync.ChannelClosed { .. } => { closed = true }
+            }
+            w.idle.fetch_sub(1, std.sync.Ordering.AcqRel)
+            if closed { break }
+        }
+        if superseded(live, req.scan) {
+            std.sync.Channel.close(w.work)
+            break
+        }
+        if (try local.pop()).ok() is .Some(dir) {
+            let children = step(dir, req, sep, w)
+            w.pending.fetch_add(children.len(), std.sync.Ordering.AcqRel)
+            for c in children { local.push(c.clone()) }
+            // Report before giving up the directory, so no report can follow the end of the walk.
+            if (w.dirs.fetch_add(1, std.sync.Ordering.AcqRel) + 1) % 64 == 0 {
+                report(w, req.scan, events, waker)
+            }
+            if w.pending.fetch_sub(1, std.sync.Ordering.AcqRel) == 1 {
+                std.sync.Channel.close(w.work)
+            } else if local.len() > 1 && w.idle.load(std.sync.Ordering.Acquire) > 0 {
+                // The oldest entries are nearest the roots, so likely the biggest branches.
+                let give: Vec<str> = []
+                let keep: Vec<str> = []
+                for i in 0..local.len() {
+                    if i < local.len() / 2 { give.push(local[i].clone()) } else { keep.push(local[i].clone()) }
+                }
+                local = keep
+                send_batch(w.work, move give)
+            }
+        }
+    }
+}
+
+/// The walk's last report.
+pub fn walk_report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>, waker: Option<terminal.Waker>) needs { terminal.TermWakeSys } {
+    report(w, scan, events, waker)
+}

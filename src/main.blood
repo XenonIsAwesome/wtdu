@@ -38,7 +38,7 @@ priv fn absolute(arg: str, home: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn run() -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
     let options = Options {}
     try {
@@ -69,13 +69,14 @@ priv fn run() -> u8 needs {
         return 1
     }
 
-    let batch = options.text || options.json || !std.sys.Stdio.is_tty(1)
+    let batch = options.text || options.json || options.bench || !std.sys.Stdio.is_tty(1)
     let request = ScanRequest {
         scan: 1
         roots: roots.clone()
         excludes: exclude_set(options.excludes, options.no_default_excludes)
         env: env.clone()
-        dirty: options.json || !batch
+        dirty: options.json || options.bench || !batch
+        jobs: options.jobs
     }
     if batch {
         run_batch(options, request, home)
@@ -85,20 +86,22 @@ priv fn run() -> u8 needs {
 }
 
 priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs {
-    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys,
+    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys,
 } {
     warn("Scanning ${std.text.join(request.roots, ", ")} ...")
     let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
     let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
     let board = Board {}
     let done: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let stats = ScanStats {}
     // Ctrl-C ends a non-interactive run with status 130.
     try {
         let watcher = std.sys.Signals.open([std.sys.Signal.Int])?
         scope {
             let scanner = fork {
-                run_scan(request, live, events, .None)
+                let took = run_scan(request, live, events, .None)
                 done.store(true, std.sync.Ordering.Release)
+                took
             }
             while !done.load(std.sync.Ordering.Acquire) {
                 try {
@@ -107,14 +110,20 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
                     std.sys.IoError { .. } => { break }
                 }
             }
-            scanner.join_ok()
+            stats = scanner.join_ok()
         }
         std.sys.Signals.close(move watcher)?
     } catch {
-        std.sys.IoError { .. } => { run_scan(request, live, events, .None) }
+        std.sys.IoError { .. } => { stats = run_scan(request, live, events, .None) }
     }
     while events.try_recv() is .Ok(ev) { board.apply(ev) }
     std.sync.Channel.release(move events)
+
+    if options.bench {
+        let total = total_bytes(board.wts, report_order(board.wts, Filters {}, home, path_sep()))
+        let numbers = bench_numbers(stats, board.wts.len(), total)
+        return emit(if options.json { bench_json(numbers) } else { bench_text(numbers, options.jobs == 0) })
+    }
 
     let sep = path_sep()
     let picked = report_order(board.wts, options.filters, home, sep)
@@ -135,7 +144,7 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
 priv const SCANNERS: u64 = 4
 
 priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
     let sep = path_sep()
     let label: Vec<str> = []
@@ -174,7 +183,7 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
                 loop {
                     try {
                         let next = requests.recv()?
-                        run_scan(next, live, events, .Some(waker))
+                        let _ = run_scan(next, live, events, .Some(waker))
                     } catch {
                         std.sync.ChannelClosed { .. } => { break }
                     }
@@ -204,6 +213,7 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
                             excludes: request.excludes.clone()
                             env: request.env.clone()
                             dirty: true
+                            jobs: request.jobs
                         }
                         match move requests.try_send(move again) {
                             .Ok(_) => {}

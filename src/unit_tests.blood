@@ -197,3 +197,22 @@ test "version: the first line is the program's version, then compiler, os and ar
     assert lines[2].starts_with("os: ") && lines[3] == "arch: x86_64"
     assert normal_arch("arm64\n") == "aarch64" && normal_arch("AMD64") == "x86_64" && normal_arch("") == "unknown"
 }
+
+test "jobs: chosen by the search and the machine, --jobs wins" {
+    assert walk_jobs(0, 8, 0) == 1 && walk_jobs(0, 8, 1) == 1
+    assert walk_jobs(0, 8, 3) == 3 && walk_jobs(0, 8, 500) == 16
+    assert walk_jobs(0, 2, 500) == 8 && walk_jobs(0, 128, 500) == 16 && walk_jobs(0, 0, 500) == 4
+    assert walk_jobs(2, 8, 0) == 2 && walk_jobs(1000, 1, 500) == MAX_JOBS
+}
+
+test "cli: --bench and --jobs" {
+    let cases: Vec<Vec<str>> = [["--bench", "-j", "3"], ["--bench", "--jobs", "3"], ["--jobs=3", "-j3", "--bench"]]
+    for args in cases {
+        let parsed: Option<Options> = try { .Some(parse_args(args)?) } catch { UsageError { .. } => .None }
+        assert parsed is .Some(o) && o.bench && o.jobs == 3
+    }
+    for bad in ["0", "x", ""] {
+        let parsed: Option<Options> = try { .Some(parse_args(["--jobs=$bad"])?) } catch { UsageError { .. } => .None }
+        assert parsed is .None
+    }
+}

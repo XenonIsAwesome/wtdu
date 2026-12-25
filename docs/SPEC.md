@@ -54,7 +54,7 @@ listed here.
   root is made absolute.
 - **CLI-2** Flags: `-o`/`--text`, `-e`/`--exclude NAME` (repeatable), `--no-default-excludes`,
   `-f`/`--filter REGEX` (repeatable), `--no-bare`, `--missing`, `--locked`, `--linked`,
-  `-h`/`--help`, plus new `--json` and `--version` (prints `wtdu X.Y.Z`,
+  `-h`/`--help`, plus new `--bench`, `-j`/`--jobs` (LIVE-7), `--json` and `--version` (prints `wtdu X.Y.Z`,
   then the Blood compiler version, the OS and the CPU architecture, one per line).
 - **CLI-3** A root that is not a directory prints `wtdu: not a directory: <path>` to stderr and exits 1.
   Usage errors exit 2. Ctrl-C in non-interactive mode exits 130.
@@ -185,6 +185,11 @@ Empty states: `No worktrees match the filters (press F to clear them).` and `No 
 - **LIVE-1** The list view appears immediately. There is no separate loading screen.
 - **LIVE-2** Git queries run while discovery is still walking, and rows appear as they return. The footer shows the phase and progress
   (directories and repos found while scanning; done/total while measuring).
+- **LIVE-7** Discovery reads directories on several threads. It first reads 256 directories on
+  one; if at least two are then still waiting, it runs as many threads as are waiting, up to four
+  per CPU and 16 in all. `-j N` / `--jobs N` (1 to 32) sets the number instead. `--bench` scans as
+  the interactive browser does and prints the machine, the number of threads, the counts and the
+  timings instead of showing it (`--json` for one JSON object).
 - **LIVE-3** Measuring starts only after discovery has finished, so nested worktrees are excluded
   correctly. Unmeasured rows show `...` instead of a size and have no bar. Rows re-sort as sizes
   arrive; unmeasured rows sort last under size sort.

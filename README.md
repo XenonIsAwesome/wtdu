@@ -71,6 +71,8 @@ nearest shade; `NO_COLOR` turns colour off).
 | `--missing` | Only worktrees whose directory is missing |
 | `--locked` | Only locked worktrees |
 | `--linked` | Hide main checkouts |
+| `--bench` | Scan, then print timings instead of the list (with `--json`, as JSON) |
+| `-j N`, `--jobs N` | Directory scanning threads, up to 32 (default: chosen for you) |
 | `-h`, `--help` / `--version` | Help / version, Blood compiler, OS and CPU |
 
 Exit status: 0 on success, 1 when an argument is not a directory or git is missing, 2 for usage
@@ -146,25 +148,75 @@ The Python script against wtdu 0.1.0 (the static Linux x86-64 release build), on
 
 | Run (median of 15) | Python | wtdu | Speed-up |
 |---|---|---|---|
-| Startup (`--help`) | 44 ms | 0.6 ms | 72x |
-| `-o`, 4 worktrees, 400 files | 91 ms | 24 ms | 3.8x |
-| `-o`, 50 worktrees, 25,000 files | 1402 ms | 207 ms | 6.8x |
-| `-o`, 120 worktrees, 240,000 files | 10281 ms | 630 ms | 16.3x |
+| Startup (`--help`) | 38 ms | 0.7 ms | 59x |
+| `-o`, 4 worktrees, 400 files | 83 ms | 24 ms | 3.5x |
+| `-o`, 50 worktrees, 25,000 files | 1264 ms | 186 ms | 6.8x |
+| `-o`, 120 worktrees, 240,000 files | 9246 ms | 576 ms | 16.1x |
 
 Times vary with the machine and disk. To repeat them: `tests/bench.py ./wtdu`.
+
+### Directory search threads
+
+Discovery time (`--bench`) on the same machine, by `--jobs`, for generated trees. The last column
+is the default, with the number of threads it chose.
+
+Warm disk cache (median of 9):
+
+| Directories | 1 job | 2 jobs | 4 jobs | 8 jobs | 16 jobs | auto |
+|---|---|---|---|---|---|---|
+| 100 | 0.8 ms | 0.8 ms | 0.7 ms | 0.8 ms | 0.7 ms | 0.8 ms (1) |
+| 5,000 | 24.8 ms | 14.4 ms | 11.4 ms | 13.3 ms | 11.5 ms | 11.9 ms (16) |
+| 50,000 | 199 ms | 116 ms | 70.8 ms | 74.8 ms | 80.4 ms | 78.1 ms (16) |
+| 300,000 | 1175 ms | 754 ms | 418 ms | 417 ms | 419 ms | 434 ms (16) |
+
+Cold disk cache (median of 3):
+
+| Directories | 1 job | 2 jobs | 4 jobs | 8 jobs | 16 jobs | auto |
+|---|---|---|---|---|---|---|
+| 100 | 7.4 ms | 6.2 ms | 6.0 ms | 7.0 ms | 8.1 ms | 6.5 ms (1) |
+| 5,000 | 314 ms | 184 ms | 116 ms | 86.3 ms | 83.6 ms | 83.9 ms (16) |
+| 50,000 | 2977 ms | 1695 ms | 1059 ms | 741 ms | 644 ms | 656 ms (16) |
+| 300,000 | 17658 ms | 9939 ms | 5856 ms | 4160 ms | 3445 ms | 3532 ms (16) |
+
+With a warm cache the walk is CPU-bound and stops improving at one thread per CPU; with a cold one
+it waits on the disk, and more threads keep helping. So the default is four per CPU, up to 16,
+and one for a tree the first 256 directories nearly cover. Disks differ: compare with
+`wtdu --bench -j N`. To repeat these tables: `tests/bench_jobs.py ./wtdu` (add `--cold`, as root on
+Linux).
 
 ### Build size
 
 | Build | Program | Download | Also needs |
 |---|---|---|---|
 | Python script | 25 KiB | 25 KiB | Python 3 (about 22 MiB: Ubuntu 24.04's `python3.12` packages) and git |
-| wtdu, linux-x86_64 | 1.80 MiB | 866 KiB | git |
+| wtdu, linux-x86_64 | 1.86 MiB | 866 KiB | git |
 | wtdu, linux-aarch64 | 1.66 MiB | 844 KiB | git |
 | wtdu, windows-x86_64 | 1.83 MiB | 824 KiB | git |
 | wtdu, windows-aarch64 | 1.69 MiB | 795 KiB | git |
 | wtdu, macos-arm64 | 1.68 MiB | 775 KiB | git |
 
 The script is far smaller by itself; wtdu is larger on disk but needs no interpreter.
+
+`--bench` does the same work as the interactive browser (including `git status`) and prints what
+it took:
+
+```
+$ wtdu --bench ~/code
+cpus: 4
+jobs: 1 (chosen)
+directories: 38
+repositories: 4
+worktrees: 4
+total size: 4.8 MiB (5017600 bytes)
+first result: 5.6 ms
+discovery: 3.0 ms
+git list: 6.6 ms
+measure: 14.6 ms
+total: 21.3 ms
+```
+
+`first result`, `discovery`, `git list` and `total` count from the start of the scan; `measure` is
+how long sizes and `git status` took after that.
 
 ## Platform support
 

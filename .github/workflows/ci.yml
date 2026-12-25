@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: test ${{ matrix.suffix }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suffix: linux-x86_64, runner: ubuntu-24.04, cpu: "" }
+          - { suffix: linux-aarch64, runner: ubuntu-24.04-arm, cpu: generic }
+          - { suffix: windows-x86_64, runner: windows-2025, cpu: x86-64 }
+          - { suffix: macos-arm64, runner: macos-15, cpu: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-blood
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: Check, lint, test
+        shell: bash
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
+          # The default Windows temp path uses 8.3 short names, which git spells differently.
+          if [ "$RUNNER_OS" = Windows ]; then export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"; fi
+          blood check
+          blood lint
+          blood test
+      - name: Parity with the Python script
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
+          blood build --release -o "$RUNNER_TEMP/wtdu"
+          tests/parity.sh "$RUNNER_TEMP/wtdu"
+
+  # Windows aarch64 has no Blood compiler: build.yml cross-compiles it and smoke-tests it on a
+  # Windows ARM runner, both allowed to fail.
+  build:
+    uses: ./.github/workflows/build.yml

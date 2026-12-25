@@ -1,0 +1,56 @@
+name: release
+
+# A tag `vX.Y.Z` publishes a release. Running it by hand is a dry run: artifacts only.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    name: assemble and publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Check assets and version
+        run: |
+          set -euo pipefail
+          mkdir check
+          tar -xzf dist/wtdu-*-linux-x86_64.tar.gz -C check
+          reported=$(check/wtdu --version)
+          version=${reported#wtdu }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match the program's version $version"
+            exit 1
+          fi
+          for asset in linux-x86_64.tar.gz linux-aarch64.tar.gz windows-x86_64.zip macos-arm64.tar.gz; do
+            test -f "dist/wtdu-$version-$asset" || { echo "::error::missing wtdu-$version-$asset"; exit 1; }
+          done
+          test -f "dist/wtdu-$version-windows-aarch64.zip" || echo "::warning::no Windows aarch64 archive"
+          (cd dist && sha256sum wtdu-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*

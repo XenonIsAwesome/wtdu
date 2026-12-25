@@ -1,0 +1,112 @@
+namespace wtdu
+
+priv fn find(board: Board, path: str) -> Worktree needs { std.test.Asserts } {
+    if board.position(path) is .Some(i) { return board.wts[i].clone() }
+    std.test.fail_msg("not listed: $path")
+    board.wts[0].clone()
+}
+
+priv fn size_of(path: str, skip: Set<str>) -> u64 needs { Disk } {
+    disk_usage(path, skip, path_sep(), { => false })
+}
+
+test "scan: linked inside and outside the root, nested, bare, detached, locked and prunable" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
+        defer std.test.TempDir.close_quiet(move tmp)
+        f.repo("scan/repo", 200_000)?
+        f.worktree("scan/repo", "outside/wt1", "f1")
+        f.worktree("scan/repo", "scan/repo/nested", "f2")
+        f.write("scan/repo/nested/own", 100_000)?
+        f.worktree("scan/repo", "scan/locked", "f3")
+        f.git("scan/repo", ["worktree", "lock", "--reason", "keep me", f.path("scan/locked")])
+        f.worktree("scan/repo", "scan/gone", "f4")
+        std.sys.Fs.rename(f.path("scan/gone"), f.path("moved-away"))?
+        f.git("scan/repo", ["worktree", "add", "-q", "--detach", f.path("scan/det")])
+        f.git("scan", ["clone", "-q", "--bare", "repo", "bare.git"])
+
+        let board = f.scan()
+        assert board.phase == .Finished
+        assert board.wts.len() == 7
+
+        let main = find(board, f.path("scan/repo"))
+        assert main.main && !main.bare && main.branch == "main" && main.repo == main.path
+        let out = find(board, f.path("outside/wt1"))
+        assert !out.main && out.branch == "f1" && out.repo == f.path("scan/repo") && out.size > 200_000
+        let locked = find(board, f.path("scan/locked"))
+        assert locked.locked && locked.lock_reason == "keep me" && locked.dirty == .Clean
+        let gone = find(board, f.path("scan/gone"))
+        assert gone.missing && gone.size == 0 && gone.measured && gone.dirty == .Unknown
+        assert find(board, f.path("scan/det")).branch == "(detached)"
+        let bare = find(board, f.path("scan/bare.git"))
+        assert bare.bare && bare.main && bare.dirty == .Unknown
+
+        // The nested worktree is its own row and is not counted again in its parent.
+        let nested = find(board, f.path("scan/repo/nested"))
+        assert nested.dirty == .Modified && nested.size >= 300_000
+        assert main.size >= 200_000
+        assert main.size + nested.size == size_of(main.path, [])
+    }
+}
+
+test "measure: ignored files count, hard links count once, symlinks are not followed" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = Fixture { root: root.clone(), env: fixture_env(root) }
+        f.repo("r", 10_000)?
+        let before = size_of(f.path("r"), [])
+
+        f.write("r/.gitignore", 10)?
+        f.write("r/ignored.log", 100_000)?
+        let with_ignored = size_of(f.path("r"), [])
+        assert with_ignored >= before + 100_000
+
+        std.sys.Fs.make_dir_all(f.path("elsewhere"))?
+        f.write("elsewhere/huge", 1_000_000)?
+        if !is_windows() {
+            std.sys.Fs.symlink(f.path("elsewhere"), f.path("r/dirlink"))?
+            std.sys.Fs.symlink(f.path("elsewhere/huge"), f.path("r/filelink"))?
+            assert size_of(f.path("r"), []) < with_ignored + 100_000
+
+            let linked = run_git(f.env, ["-c", "alias.ln=!ln", "ln", "ignored.log", "hard.log"], f.path("r"), 0)
+            assert linked.ok
+            assert size_of(f.path("r"), []) < with_ignored + 100_000
+        }
+        assert size_of(f.path("nowhere"), []) == 0
+    }
+}
+
+test "discovery: default excludes, --exclude, and --no-default-excludes" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
+        defer std.test.TempDir.close_quiet(move tmp)
+        f.repo("scan/plain", 100)?
+        f.repo("scan/node_modules/dep", 100)?
+        f.repo("scan/skipme/inner", 100)?
+
+        let v = visit(f.path("scan"), exclude_set([], false), path_sep())
+        assert !v.candidate && !v.children.contains(f.path("scan/node_modules"))
+        assert v.children.contains(f.path("scan/skipme"))
+        assert !visit(f.path("scan"), exclude_set(["skipme"], false), path_sep()).children.contains(f.path("scan/skipme"))
+        assert visit(f.path("scan"), exclude_set([], true), path_sep()).children.contains(f.path("scan/node_modules"))
+        assert !visit(f.path("scan/plain"), exclude_set([], true), path_sep()).children.contains(f.path("scan/plain/.git"))
+
+        assert f.scan().wts.len() == 2
+    }
+}
+
+test "a repository found through several worktrees is listed once" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
+        defer std.test.TempDir.close_quiet(move tmp)
+        f.repo("scan/repo", 100)?
+        f.worktree("scan/repo", "scan/a", "a")
+        f.worktree("scan/repo", "scan/b", "b")
+        assert f.scan().wts.len() == 3
+    }
+}

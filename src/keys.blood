@@ -1,0 +1,410 @@
+namespace wtdu
+
+/// Handles one key press. `code` is what the key types (or a `terminal.KEY_*`), `mods` the
+/// `terminal.MOD_*` bits.
+pub fn App.press(mut a: App, code: u32, mods: u8) -> Effect needs { std.sys.Process } {
+    let ctrl = (mods & terminal.MOD_CTRL) != 0
+    if ctrl && (code == 'c' || code == 'C') { return .Quit }
+    match a.screen {
+        .List => list_key(mut a, code, ctrl)
+        .Popup => {
+            a.screen = .List
+            .None
+        }
+        .SearchForward | .SearchBackward | .FilterInput => {
+            input_key(mut a, code, ctrl)
+            .None
+        }
+        .ConfirmRemove => {
+            if code == 'y' || code == 'Y' { advance_removal(mut a) } else { a.screen = .List }
+            .None
+        }
+        .ConfirmForce => {
+            force_key(mut a, code)
+            .None
+        }
+        .RemoveError => {
+            a.removal.at += 1
+            a.removal.force = 0
+            advance_removal(mut a)
+            .None
+        }
+    }
+}
+
+priv fn list_key(mut a: App, code: u32, ctrl: bool) -> Effect needs { std.sys.Process } {
+    a.message = ""
+    let rows = a.rows()
+    let n = rows.len()
+    let sel = a.selected(rows)
+    let half = if a.page / 2 == 0 { 1u64 } else { a.page / 2 }
+
+    if code == 'q' || code == 'Q' { return .Quit }
+    if code == terminal.KEY_DOWN || (code == 'j' && !ctrl) {
+        a.select(rows, sel + 1)
+    } else if code == terminal.KEY_UP || (code == 'k' && !ctrl) {
+        a.select(rows, if sel > 0 { sel - 1 } else { 0u64 })
+    } else if code == terminal.KEY_PAGE_DOWN {
+        a.select(rows, sel + a.page)
+    } else if code == terminal.KEY_PAGE_UP {
+        a.select(rows, if sel > a.page { sel - a.page } else { 0u64 })
+    } else if ctrl && (code == 'd' || code == 'D') {
+        a.select(rows, sel + half)
+    } else if ctrl && (code == 'u' || code == 'U') {
+        a.select(rows, if sel > half { sel - half } else { 0u64 })
+    } else if ctrl {
+        return .None
+    } else if code == terminal.KEY_HOME || code == 'g' {
+        a.select(rows, 0)
+    } else if code == terminal.KEY_END || code == 'G' {
+        a.select(rows, if n > 0 { n - 1 } else { 0u64 })
+    } else if code == terminal.KEY_ENTER || code == 'i' || code == terminal.KEY_RIGHT || code == 'l' {
+        if n > 0 {
+            a.select(rows, sel)
+            show_details(mut a, rows[sel])
+        }
+    } else if code == '/' || code == '?' {
+        a.input = ""
+        a.screen = if code == '/' { .SearchForward } else { .SearchBackward }
+    } else if code == 'n' {
+        jump(mut a, true)
+    } else if code == 'N' {
+        jump(mut a, false)
+    } else if code == 'f' {
+        a.input = a.filters.pattern_text()
+        a.screen = .FilterInput
+    } else if code == 'F' {
+        keep_selection(mut a, rows, sel)
+        a.filters.clear()
+        a.refilter()
+        a.message = "filters cleared"
+    } else if code == 'B' || code == '!' || code == 'L' || code == '*' {
+        keep_selection(mut a, rows, sel)
+        if code == 'B' {
+            a.filters.no_bare = !a.filters.no_bare
+        } else if code == '!' {
+            a.filters.missing = !a.filters.missing
+        } else if code == 'L' {
+            a.filters.locked = !a.filters.locked
+        } else {
+            a.filters.linked = !a.filters.linked
+        }
+        a.refilter()
+    } else if code == 's' || code == 'o' || code == 'p' {
+        keep_selection(mut a, rows, sel)
+        let next: SortKey = if code == 's' { .Size } else if code == 'o' { .Path } else { .Repo }
+        a.desc = if next == a.key { !a.desc } else { next == .Size }
+        a.key = next
+    } else if code == ' ' {
+        if n > 0 { toggle_mark(mut a, rows, sel) }
+    } else if code == 'u' {
+        a.marks = []
+    } else if code == 'd' {
+        if n > 0 { start_removal(mut a, rows, sel) }
+    } else if code == 'b' {
+        if n > 0 && !a.board.wts[rows[sel]].missing {
+            a.select(rows, sel)
+            a.shell_dir = a.board.wts[rows[sel]].path.clone()
+            return .Shell
+        }
+    } else if code == 'r' {
+        a.board.restart()
+        a.marks = []
+        a.chosen = ""
+        a.cursor = 0
+        a.top = 0
+        return .Rescan
+    } else if code == 'h' || code == terminal.KEY_F1 {
+        a.popup("wtdu help", help_lines())
+    }
+    .None
+}
+
+/// Pins the selection to the worktree currently under the cursor before reordering.
+priv fn keep_selection(mut a: App, rows: Vec<u64>, sel: u64) {
+    if rows.len() > 0 { a.select(rows, sel) }
+}
+
+priv fn toggle_mark(mut a: App, rows: Vec<u64>, sel: u64) {
+    let w = rows[sel]
+    if a.board.wts[w].main || a.board.wts[w].bare {
+        a.message = REFUSAL.clone()
+        a.select(rows, sel)
+        return
+    }
+    let path = a.board.wts[w].path.clone()
+    if a.marks.contains(path) { let _ = a.marks.remove(path) } else { a.marks.insert(path.clone()) }
+    a.select(rows, sel + 1)
+}
+
+priv fn input_key(mut a: App, code: u32, ctrl: bool) {
+    if code == terminal.KEY_ENTER {
+        accept_input(mut a)
+    } else if code == terminal.KEY_ESCAPE {
+        a.screen = .List
+    } else if code == terminal.KEY_BACKSPACE || (ctrl && code == 'h') {
+        if a.input.len() == 0 { a.screen = .List } else { a.input = drop_last(a.input) }
+    } else if ctrl && code == 'u' {
+        a.input = ""
+    } else if ctrl && code == 'w' {
+        a.input = drop_word(a.input)
+    } else if !ctrl && code >= 32 && code < 0x11_0000 && code != 127 && !is_named_key(code) {
+        a.input.push_scalar(code)
+    }
+}
+
+/// `KEY_*` codes are not text.
+priv fn is_named_key(code: u32) -> bool {
+    code == terminal.KEY_UP || code == terminal.KEY_DOWN || code == terminal.KEY_LEFT
+        || code == terminal.KEY_RIGHT || code == terminal.KEY_HOME || code == terminal.KEY_END
+        || code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN || code == terminal.KEY_F1
+        || code == terminal.KEY_TAB || code == terminal.KEY_DELETE || code == terminal.KEY_INSERT
+        || (code >= terminal.KEY_F1 && code <= terminal.KEY_F1 + 63)
+}
+
+pub fn drop_last(s: str) -> str {
+    if s.len() == 0 { return "" }
+    let end = s.floor_char_boundary(s.len() - 1)
+    s[0..end].clone()
+}
+
+/// `^W`: trailing spaces, then the word before them.
+pub fn drop_word(s: str) -> str {
+    let out = s.clone()
+    while out.len() > 0 && out.byte(out.len() - 1) == ' ' { out = drop_last(out) }
+    while out.len() > 0 && out.byte(out.len() - 1) != ' ' { out = drop_last(out) }
+    out
+}
+
+priv fn accept_input(mut a: App) {
+    let screen = a.screen
+    a.screen = .List
+    if screen == .FilterInput {
+        let rows = a.rows()
+        let sel = a.selected(rows)
+        keep_selection(mut a, rows, sel)
+        a.filters.set_pattern(a.input)
+        a.refilter()
+        return
+    }
+    if a.input.len() > 0 { a.search = .Some(pattern(a.input, a.input, false)) }
+    a.search_forward = screen == .SearchForward
+    jump(mut a, true)
+}
+
+/// Moves to the next (`same_direction`) or previous match of the last search, wrapping.
+priv fn jump(mut a: App, same_direction: bool) {
+    let found: Option<u64> = .None
+    let wrapped = false
+    let forward = a.search_forward == same_direction
+    let rows = a.rows()
+    match a.search {
+        .None => {
+            a.message = "No previous search pattern"
+            return
+        }
+        .Some(p) => {
+            let n = rows.len()
+            if n == 0 { return }
+            let start = a.selected(rows)
+            for step in 1u64..=n {
+                let i = if forward { (start + step) % n } else { (start + n - step) % n }
+                if matches(a.board.wts[rows[i]], p, a.home, a.sep) {
+                    found = .Some(i)
+                    wrapped = if forward { start + step >= n } else { step > start }
+                    break
+                }
+            }
+            if found is .None { a.message = "Pattern not found: ${p.text}" }
+        }
+    }
+    if found is .Some(i) {
+        a.select(rows, i)
+        if wrapped {
+            a.message = if forward { "search hit BOTTOM, continuing at TOP" } else { "search hit TOP, continuing at BOTTOM" }
+        }
+    }
+}
+
+priv fn show_details(mut a: App, at: u64) needs { std.sys.Process } {
+    let lines: Vec<str> = []
+    let path = a.board.wts[at].path.clone()
+    let missing = a.board.wts[at].missing
+    let locked = a.board.wts[at].locked
+    let main_mark: str = if a.board.wts[at].main { "  (this is the main checkout)" } else { "" }
+    lines.push("Path:    ${short_path(path, a.home, a.sep)}")
+    lines.push("Repo:    ${short_path(a.board.wts[at].repo, a.home, a.sep)}$main_mark")
+    lines.push("Branch:  ${a.board.wts[at].branch}")
+    lines.push("HEAD:    ${a.board.wts[at].head}")
+    let size: str = if a.board.wts[at].measured { fmt_size_trimmed(a.board.wts[at].size) } else { "..." }
+    lines.push("Size:    $size")
+    if locked {
+        let reason = a.board.wts[at].lock_reason.clone()
+        lines.push(if reason.len() > 0 { "Locked:  yes ($reason)" } else { "Locked:  yes" })
+    }
+    if missing {
+        lines.push("Missing: directory does not exist (prunable)")
+    } else {
+        let status = run_git(a.env, ["status", "--porcelain"], path, 0)
+        if !status.ok {
+            lines.push("Changes: ?")
+        } else if status.text.len() == 0 {
+            lines.push("Changes: clean")
+        } else {
+            lines.push("Changes: ${status.text.lines().len()} modified/untracked file(s)")
+        }
+        let log = run_git(a.env, ["log", "-1", "--format=%cr: %s"], path, 0)
+        if log.ok && log.text.len() > 0 { lines.push("Last:    ${log.text}") }
+    }
+    a.popup("Worktree info", move lines)
+}
+
+/// `d`: confirms removal of the marked rows that are visible, or of the selected one.
+priv fn start_removal(mut a: App, rows: Vec<u64>, sel: u64) {
+    a.select(rows, sel)
+    let queue: Vec<Target> = []
+    let batch = a.marks.len() > 0
+    let unready = a.board.phase == .Walking || a.board.phase == .Querying
+    for i in 0..rows.len() {
+        let w = rows[i]
+        let wanted = if batch { a.marks.contains(a.board.wts[w].path) } else { i == sel }
+        if !wanted { continue }
+        if !a.board.wts[w].measured { unready = true }
+        queue.push(target_of(a.board.wts[w]))
+    }
+    let hidden = a.marks.len() - (if batch { queue.len() } else { 0u64 })
+    if queue.len() == 0 {
+        a.message = "No marked rows are visible ($hidden hidden by filters)"
+        return
+    }
+    if !batch && (queue[0].main || queue[0].bare) {
+        a.popup("Delete", [REFUSAL.clone()])
+        return
+    }
+    if unready {
+        a.message = "Still scanning: cannot remove until measuring has finished for this row"
+        return
+    }
+    let lines: Vec<str> = []
+    if batch {
+        lines.push("Remove ${queue.len()} worktree(s)?")
+        for t in queue { lines.push(short_path(t.path, a.home, a.sep)) }
+        if hidden > 0 { lines.push("($hidden marked row(s) hidden by filters are left alone)") }
+    } else {
+        lines.push("Remove worktree?")
+        lines.push(short_path(queue[0].path, a.home, a.sep))
+    }
+    lines.push("(git worktree remove)")
+    a.removal = Removal { queue, batch }
+    a.screen = .ConfirmRemove
+    a.title = "Delete"
+    a.lines = lines
+}
+
+priv fn forget(mut a: App, path: str) {
+    let _ = a.marks.remove(path)
+    let rows = a.rows()
+    let sel = a.selected(rows)
+    a.board.remove(path)
+    if a.chosen == path {
+        a.chosen = ""
+        let left = a.rows()
+        if left.len() > 0 { a.select(left, sel) }
+    }
+}
+
+/// Removes queued targets until one needs an answer, or the queue is done.
+priv fn advance_removal(mut a: App) needs { std.sys.Process } {
+    loop {
+        if a.removal.at >= a.removal.queue.len() {
+            finish_removal(mut a)
+            return
+        }
+        let at = a.removal.at
+        let force = a.removal.force
+        let target = Target {
+            path: a.removal.queue[at].path.clone()
+            repo: a.removal.queue[at].repo.clone()
+            main: a.removal.queue[at].main
+            bare: a.removal.queue[at].bare
+            locked: a.removal.queue[at].locked
+            lock_reason: a.removal.queue[at].lock_reason.clone()
+            missing: a.removal.queue[at].missing
+        }
+        match move attempt_removal(a.env, target, force) {
+            .Removed => {
+                a.removal.removed += 1
+                forget(mut a, target.path)
+                a.removal.at += 1
+                a.removal.force = 0
+            }
+            .Escalate { force: next, question } => {
+                a.removal.force = next
+                a.screen = .ConfirmForce
+                a.title = "Force delete"
+                a.lines = [short_path(target.path, a.home, a.sep)]
+                for q in question { a.lines.push(q.clone()) }
+                return
+            }
+            .Failed { output } => {
+                a.removal.failed += 1
+                a.screen = .RemoveError
+                a.title = "Error"
+                a.lines = output.clone()
+                return
+            }
+        }
+    }
+}
+
+priv fn force_key(mut a: App, code: u32) needs { std.sys.Process } {
+    if code == 'y' || code == 'Y' {
+        advance_removal(mut a)
+        return
+    }
+    if code == terminal.KEY_ESCAPE {
+        a.removal.skipped += a.removal.queue.len() - a.removal.at
+        a.removal.at = a.removal.queue.len()
+    } else {
+        a.removal.skipped += 1
+        a.removal.at += 1
+    }
+    a.removal.force = 0
+    advance_removal(mut a)
+}
+
+priv fn finish_removal(mut a: App) {
+    a.screen = .List
+    if a.removal.batch { a.popup("Delete", [a.removal.summary()]) }
+}
+
+pub fn help_lines() -> Vec<str> {
+    [
+        "up/down, j/k     move selection",
+        "PgUp/PgDn        page          ^D / ^U  half page",
+        "g / G            first / last",
+        "enter, i         show details of selected worktree",
+        "",
+        "/  ?             search forward / backward (regex, smartcase)",
+        "n  N             next / previous match",
+        "f                filter by path/branch (regex, '!x' negates, empty clears)",
+        "B                toggle: hide bare repos",
+        "!                toggle: only missing worktrees",
+        "L                toggle: only locked worktrees",
+        "*                toggle: hide main checkouts (linked worktrees only)",
+        "F                clear all filters",
+        "",
+        "s                sort by size (press again to reverse)",
+        "o                sort by path (press again to reverse)",
+        "p                group by repository",
+        "b                spawn a shell in the selected worktree",
+        "space            mark / unmark and move down      u  clear marks",
+        "d                remove marked or selected (asks before -f / -f -f)",
+        "r                rescan",
+        "h, F1            this help",
+        "q                quit",
+        "",
+        "Flags:  * main checkout   ! missing   L locked   B bare",
+        "Status: M modified or untracked files   ? unknown or not checked yet",
+    ]
+}

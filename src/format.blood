@@ -1,0 +1,65 @@
+namespace wtdu
+
+/// `%7.1f %-3s` over binary units, rounding half to even on the exact value as Python does.
+pub fn fmt_size(n: u64) -> str {
+    let unit: u64 = 0
+    let div: u64 = 1
+    while n / div >= 1024 && unit < 4 {
+        div = div * 1024
+        unit += 1
+    }
+    let tenths = (n / div) * 10 + (n % div) * 10 / div
+    let rest = (n % div) * 10 % div
+    if rest * 2 > div || (rest * 2 == div && tenths % 2 == 1) { tenths += 1 }
+    let number = "${tenths / 10}.${tenths % 10}"
+    let out = ""
+    for _ in number.len()..7 { out.push(" ") }
+    out.push(number)
+    out.push(" ")
+    let name: str = match unit {
+        0 => "B  "
+        1 => "KiB"
+        2 => "MiB"
+        3 => "GiB"
+        _ => "TiB"
+    }
+    out.push(name)
+    out
+}
+
+pub fn fmt_size_trimmed(n: u64) -> str { fmt_size(n).trim().clone() }
+
+/// Shows `p` with the home directory written as `~`. `sep` is the platform separator.
+pub fn short_path(p: str, home: str, sep: str) -> str {
+    if home.len() == 0 { return p.clone() }
+    if p == home { return "~" }
+    let prefix = "$home$sep"
+    if p.starts_with(prefix) {
+        let rest: view str = p[home.len()..]
+        return "~$rest"
+    }
+    p.clone()
+}
+
+/// Git prints `C:/...` on Windows: compare and display native separators only.
+pub fn native_path(p: str, windows: bool) -> str {
+    if windows { p.replace("/", "\\") } else { p.clone() }
+}
+
+/// The flag column: `B` bare, `!` missing, `*` main checkout, `L` locked; first match wins.
+pub fn flag_of(w: Worktree) -> str {
+    if w.bare { "B" } else if w.missing { "!" } else if w.main { "*" } else if w.locked { "L" } else { " " }
+}
+
+/// The ten-character `#` bar, `size` relative to `largest`, rounded half to even.
+pub fn size_bar(size: u64, largest: u64) -> str {
+    let top = if largest == 0 { 1u64 } else { largest }
+    let q = size * 10 / top
+    let r = size * 10 % top
+    if r * 2 > top || (r * 2 == top && q % 2 == 1) { q += 1 }
+    let out = ""
+    for i in 0u64..10u64 {
+        if i < q { out.push("#") } else { out.push(" ") }
+    }
+    out
+}

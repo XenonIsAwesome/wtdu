@@ -1,0 +1,65 @@
+namespace wtdu
+
+pub fn default_excludes() -> Vec<str> {
+    [
+        ".git", "node_modules", ".cache", ".venv", "venv", "__pycache__",
+        ".npm", ".cargo", ".rustup", ".gradle", ".m2", "site-packages",
+        ".Trash", ".mozilla", ".steam", "proc", "sys",
+    ]
+}
+
+/// The names discovery never descends into. `.git` is always among them.
+pub fn exclude_set(extra: Vec<str>, no_defaults: bool) -> Set<str> {
+    let out: Set<str> = []
+    if no_defaults {
+        out.insert(".git")
+    } else {
+        for name in default_excludes() { out.insert(name.clone()) }
+    }
+    for name in extra { out.insert(name.clone()) }
+    out
+}
+
+pub fn join_path(dir: str, name: str, sep: str) -> str {
+    let out = dir.clone()
+    if !out.ends_with(sep) { out.push(sep) }
+    out.push(name)
+    out
+}
+
+/// One directory of the walk: whether it is a repository candidate, and where to go next.
+pub struct Visit {
+    pub candidate: bool = false
+    pub children: Vec<str> = []
+}
+
+/// Looks at one directory. A candidate holds `.git`, or is bare (`HEAD`, `objects`, `refs`).
+/// Bare repositories are not descended into; symlinked directories are not followed.
+pub fn visit(dir: str, excludes: Set<str>, sep: str) -> Visit needs { std.sys.Fs } {
+    let out = Visit {}
+    try {
+        let listing = std.sys.Fs.list_lossless(dir)?
+        let git = false
+        let head = false
+        let objects = false
+        let refs = false
+        for e in listing.entries {
+            if e.name == ".git" { git = true }
+            if e.name == "HEAD" { head = true }
+            if e.name == "objects" { objects = true }
+            if e.name == "refs" { refs = true }
+        }
+        let bare = head && objects && refs
+        out.candidate = git || bare
+        if !bare {
+            for e in listing.entries {
+                if e.kind is .Dir && !excludes.contains(e.name) {
+                    out.children.push(join_path(dir, e.name, sep))
+                }
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => { return out }
+    }
+    out
+}

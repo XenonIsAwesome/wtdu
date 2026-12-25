@@ -1,0 +1,141 @@
+namespace wtdu
+
+/// Real git repositories under a temporary directory, with an isolated git configuration.
+pub struct Fixture {
+    pub root: str
+    pub env: Vec<str>
+}
+
+/// The environment fixtures run git in: ours without `GIT_*`, plus a fixed identity and no
+/// user or system configuration.
+pub fn fixture_env(root: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for entry in git_environment() {
+        if !entry.starts_with("GIT_") { out.push(entry.clone()) }
+    }
+    out.push("GIT_CONFIG_GLOBAL=${join_path(root, "gitconfig", path_sep())}")
+    out.push("GIT_CONFIG_NOSYSTEM=1")
+    out.push("GIT_AUTHOR_NAME=t")
+    out.push("GIT_AUTHOR_EMAIL=t@example.invalid")
+    out.push("GIT_COMMITTER_NAME=t")
+    out.push("GIT_COMMITTER_EMAIL=t@example.invalid")
+    out.push("GIT_OPTIONAL_LOCKS=0")
+    out
+}
+
+pub fn Fixture.path(f: Fixture, rel: str) -> str {
+    let sep = path_sep()
+    let out = f.root.clone()
+    for part in rel.split("/") { out = join_path(out, part, sep) }
+    out
+}
+
+pub fn Fixture.git(f: Fixture, dir: str, args: Vec<str>) needs { std.sys.Process, std.test.Asserts } {
+    let out = run_git(f.env, args, f.path(dir), 0)
+    if !out.ok { std.test.fail_msg("git in $dir: ${out.text}") }
+}
+
+pub fn Fixture.write(f: Fixture, rel: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.bytes.Bytes.new()
+    for _ in 0..bytes { data.push_byte(120u8) }
+    std.sys.Fs.write_atomic(f.path(rel), data.view_of())?
+}
+
+/// A repository at `rel` with one commit holding a `bytes`-sized file.
+pub fn Fixture.repo(f: Fixture, rel: str, bytes: u64) needs { std.test.Asserts, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(f.path(rel))?
+    f.git(rel, ["init", "-q", "-b", "main"])
+    f.write("$rel/big", bytes)?
+    f.git(rel, ["add", "big"])
+    f.git(rel, ["commit", "-qm", "one"])
+}
+
+pub fn Fixture.worktree(f: Fixture, repo: str, rel: str, branch: str) needs { std.test.Asserts, std.sys.Process } {
+    f.git(repo, ["worktree", "add", "-q", "-b", branch.clone(), f.path(rel)])
+}
+
+/// Scans `scan/` of the fixture and returns the finished board.
+pub fn Fixture.scan(f: Fixture) -> Board needs {
+    std.sys.Fs, std.sys.Process, Disk, std.tasks.Tasks, terminal.TermWakeSys,
+} {
+    let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
+    let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    let request = ScanRequest {
+        scan: 1
+        roots: [f.path("scan")]
+        excludes: exclude_set([], false)
+        env: f.env.clone()
+        dirty: true
+    }
+    run_scan(request, live, events, .None)
+    let board = Board {}
+    while events.try_recv() is .Ok(ev) { board.apply(ev) }
+    std.sync.Channel.release(move events)
+    board
+}
+
+pub fn app_of(move board: Board, env: Vec<str>, home: str) -> App {
+    App { board, filters: Filters {}, env: env.clone(), roots_label: "~", home: home.clone(), sep: path_sep() }
+}
+
+pub fn App.type_keys(mut a: App, keys: str) needs { std.sys.Process } {
+    // Test keys are ASCII.
+    for i in 0..keys.len() { let _ = a.press(keys.byte(i).to_u32(), 0u8) }
+}
+
+/// The paths of the visible rows, relative to `root`, with `/` separators.
+pub fn App.visible(a: App, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in a.rows() {
+        let path = a.board.wts[i].path.clone()
+        let rest: str = path[root.len() + 1..].clone()
+        out.push(rest.replace("\\", "/"))
+    }
+    out
+}
+
+/// `sample_board` seen on Unix, whatever the platform running the test.
+pub fn sample_app() -> App {
+    let app = app_of(sample_board(), [], "/h")
+    app.sep = "/"
+    app
+}
+
+/// A finished board of made-up worktrees: `(path, repo, branch, size, flags)`.
+pub fn sample_board() -> Board {
+    let board = Board {}
+    let rows: Vec<(str, str, str, u64, str)> = [
+        ("/h/a", "/h/a", "main", 5000, "main"),
+        ("/h/a-wt/Feature", "/h/a", "feature-x", 9000, ""),
+        ("/h/a-wt/gone", "/h/a", "old", 0, "missing"),
+        ("/h/b.git", "/h/b.git", "(detached)", 100, "bare"),
+        ("/h/b-wt/lock", "/h/b.git", "hold", 7000, "locked"),
+    ]
+    for (path, repo, branch, size, flags) in rows {
+        board.apply(.Found {
+            scan: 1
+            worktree: Worktree {
+                path: path.clone()
+                repo: repo.clone()
+                branch: branch.clone()
+                head: "1a2b3c4d"
+                main: flags == "main"
+                bare: flags == "bare"
+                locked: flags == "locked"
+                lock_reason: if flags == "locked" { "keep" } else { "" }
+                missing: flags == "missing"
+                measured: true
+                size
+            }
+        })
+    }
+    board.apply(.Finished { scan: 1 })
+    board
+}
+
+pub fn Board.position(b: Board, path: str) -> Option<u64> {
+    for i in 0..b.wts.len() {
+        if b.wts[i].path == path { return .Some(i) }
+    }
+    .None
+}

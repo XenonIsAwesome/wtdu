@@ -1,0 +1,27 @@
+namespace wtdu
+
+/// What `git status` said about a worktree. `Unknown` covers both "not finished" and "failed".
+@derive(std.Eq, Copy)
+pub enum Dirty {
+    Unknown
+    Clean
+    Modified
+}
+
+/// One git worktree, as listed by `git worktree list --porcelain` plus what was measured later.
+pub struct Worktree {
+    pub path: str
+    /// Path of the main worktree or bare repository.
+    pub repo: str
+    /// Short branch name, or `(detached)`.
+    pub branch: str
+    pub head: str
+    pub main: bool
+    pub bare: bool
+    pub locked: bool
+    pub lock_reason: str
+    pub missing: bool
+    pub measured: bool = false
+    pub size: u64 = 0
+    pub dirty: Dirty = .Unknown
+}

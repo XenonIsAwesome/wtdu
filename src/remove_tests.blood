@@ -1,0 +1,180 @@
+namespace wtdu
+
+/// A repository with worktrees that are clean, dirty, locked and detached.
+priv fn removal_fixture(root: str) -> Fixture needs { std.test.Asserts, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let f = Fixture { root: root.clone(), env: fixture_env(root) }
+    f.repo("scan/repo", 1000)?
+    f.worktree("scan/repo", "scan/clean", "clean")
+    f.worktree("scan/repo", "scan/dirty", "dirty")
+    f.write("scan/dirty/untracked", 10)?
+    f.worktree("scan/repo", "scan/locked", "locked")
+    f.git("scan/repo", ["worktree", "lock", "--reason", "keep me", f.path("scan/locked")])
+    f
+}
+
+/// Puts the cursor on the row of `rel`.
+priv fn App.go(mut a: App, f: Fixture, rel: str) needs { std.test.Asserts } {
+    let rows = a.rows()
+    for i in 0..rows.len() {
+        if a.board.wts[rows[i]].path == f.path(rel) {
+            a.select(rows, i)
+            return
+        }
+    }
+    std.test.fail_msg("not visible: $rel")
+}
+
+priv fn exists(f: Fixture, rel: str) -> bool needs { std.sys.Fs } { is_dir(f.path(rel)) }
+
+priv fn App.shows(a: App, needle: str) -> bool { std.text.join(a.lines, "\n").contains(needle) }
+
+test "removal: refused for main and bare, nothing runs" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        f.git("scan", ["clone", "-q", "--bare", "repo", "bare.git"])
+        let app = app_of(f.scan(), f.env, f.root)
+        for rel in ["scan/repo", "scan/bare.git"] {
+            app.go(f, rel)
+            app.type_keys("d")
+            assert app.screen == .Popup && app.shows(REFUSAL)
+            app.type_keys("y ")
+            assert app.message == REFUSAL && app.marks.len() == 0
+            assert exists(f, rel)
+        }
+        // The attempt itself refuses too.
+        let at = app.board.position(f.path("scan/repo")).unwrap_or(99)
+        let attempt = attempt_removal(f.env, target_of(app.board.wts[at]), 2)
+        assert attempt is .Failed { output: _ }
+        assert exists(f, "scan/repo")
+    }
+}
+
+test "removal: a clean worktree needs one confirmation, and only y confirms" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.go(f, "scan/clean")
+        app.type_keys("d")
+        assert app.screen == .ConfirmRemove && app.shows("Remove worktree?") && app.shows("(git worktree remove)")
+        app.type_keys("n")
+        assert app.screen == .List && exists(f, "scan/clean")
+        app.type_keys("dY")
+        assert app.screen == .List && !exists(f, "scan/clean")
+        assert app.board.position(f.path("scan/clean")) is .None
+    }
+}
+
+test "removal: dirty needs -f and declining keeps it" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.go(f, "scan/dirty")
+        app.type_keys("dy")
+        assert app.screen == .ConfirmForce && app.shows("Force removal (-f, discards changes)?") && app.shows("git: fatal:")
+        app.type_keys("n")
+        assert app.screen == .List && exists(f, "scan/dirty")
+        assert app.board.position(f.path("scan/dirty")) is .Some(_)
+        app.type_keys("dyy")
+        assert app.screen == .List && !exists(f, "scan/dirty")
+    }
+}
+
+test "removal: locked needs -f -f and shows the reason" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.go(f, "scan/locked")
+        app.type_keys("dy")
+        assert app.screen == .ConfirmForce && app.shows("Worktree is locked: keep me")
+        assert app.shows("Unlock and remove anyway (git worktree remove -f -f)?")
+        assert exists(f, "scan/locked")
+        app.type_keys("y")
+        assert app.screen == .List && !exists(f, "scan/locked")
+    }
+}
+
+test "removal: when forcing cannot help, the full error is shown and nothing is deleted" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.go(f, "scan/clean")
+        // git no longer knows this worktree by the time it is removed.
+        f.git("scan/repo", ["worktree", "remove", f.path("scan/clean")])
+        std.sys.Fs.make_dir_all(f.path("scan/clean"))?
+        f.write("scan/clean/precious", 10)?
+        app.type_keys("dy")
+        while app.screen == .ConfirmForce { app.type_keys("y") }
+        assert app.screen == .RemoveError && app.shows("not a working tree")
+        app.type_keys("x")
+        assert app.screen == .List && std.sys.Fs.exists(f.path("scan/clean/precious"))?
+    }
+}
+
+test "multi-select: each force is asked, declining skips, hidden rows are left alone" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        f.worktree("scan/repo", "scan/hidden", "hidden")
+        let app = app_of(f.scan(), f.env, f.root)
+        app.key = .Path
+        app.desc = false
+        for rel in ["scan/clean", "scan/dirty", "scan/hidden", "scan/locked"] {
+            app.go(f, rel)
+            app.type_keys(" ")
+        }
+        assert app.marks.len() == 4
+        app.filters.set_pattern("!hidden")
+        app.type_keys("d")
+        assert app.shows("Remove 3 worktree(s)?") && app.shows("(1 marked row(s) hidden by filters are left alone)")
+        app.type_keys("y")
+        // clean goes at once; dirty asks and is declined; locked asks and is accepted.
+        assert app.screen == .ConfirmForce && app.shows("dirty")
+        app.type_keys("n")
+        assert app.screen == .ConfirmForce && app.shows("locked")
+        app.type_keys("y")
+        assert app.screen == .Popup && app.shows("Removed: 2  Skipped: 1  Failed: 0")
+        assert !exists(f, "scan/clean") && exists(f, "scan/dirty") && !exists(f, "scan/locked") && exists(f, "scan/hidden")
+    }
+}
+
+test "multi-select: Esc at a force prompt aborts the rest" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.key = .Path
+        app.desc = false
+        for rel in ["scan/dirty", "scan/locked"] {
+            app.go(f, rel)
+            app.type_keys(" ")
+        }
+        app.type_keys("dy")
+        assert app.screen == .ConfirmForce
+        let _ = app.press(terminal.KEY_ESCAPE, 0u8)
+        assert app.screen == .Popup && app.shows("Removed: 0  Skipped: 2  Failed: 0")
+        assert exists(f, "scan/dirty") && exists(f, "scan/locked")
+        app.type_keys("u")
+        assert app.screen == .List
+        app.type_keys("u")
+        assert app.marks.len() == 0
+    }
+}

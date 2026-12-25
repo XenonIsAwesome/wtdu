@@ -1,0 +1,34 @@
+name: install-blood
+description: Installs the pinned Blood compiler with Blood's own installers (checksum-verified).
+runs:
+  using: composite
+  steps:
+    - name: Linux prerequisites
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y musl-dev
+    - name: Install Blood (Linux, macOS)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The installer at the v0.0.23 release commit; it verifies SHA256SUMS.txt.
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/install.sh" \
+          https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.sh
+        sh "$RUNNER_TEMP/install.sh" --version 0.0.23
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+    - name: Install Blood (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
+        Invoke-WebRequest -OutFile $script -Uri 'https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.ps1'
+        & pwsh -File $script -Version 0.0.23 -NoPathUpdate
+        if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed" }
+        Join-Path $env:LOCALAPPDATA 'Programs\Blood\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+    - name: Version
+      shell: bash
+      run: blood --version

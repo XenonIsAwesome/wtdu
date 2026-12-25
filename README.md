@@ -1,2 +1,162 @@
 # wtdu
-WorkTree Disk Usage: A helper tool to help clean leftover git worktrees
+
+**W**ork**T**ree **D**isk **U**sage: an ncdu-style terminal browser for the disk space taken by git
+worktrees, for finding and removing leftover ones.
+
+wtdu scans directories for git repositories, asks each for its worktrees (including ones outside the
+scanned directory), measures them, and lists them largest first. It needs `git` on `PATH`.
+
+## Install
+
+Download the archive for your platform from the
+[releases page](https://github.com/XenonIsAwesome/wtdu/releases), check it against `SHA256SUMS.txt`,
+unpack it and put `wtdu` (`wtdu.exe`) on your `PATH`.
+
+| Archive | For |
+|---|---|
+| `wtdu-<version>-linux-x86_64.tar.gz` | Linux, any x86-64 CPU (static) |
+| `wtdu-<version>-linux-aarch64.tar.gz` | Linux, ARM64 (static) |
+| `wtdu-<version>-windows-x86_64.zip` | Windows 10/11 x86-64 (experimental) |
+| `wtdu-<version>-windows-aarch64.zip` | Windows ARM64 (experimental, may be absent) |
+| `wtdu-<version>-macos-arm64.tar.gz` | macOS 15 or newer, Apple silicon |
+
+The binaries are not signed. On macOS, a downloaded binary is quarantined; remove the mark once:
+
+```bash
+xattr -d com.apple.quarantine ./wtdu
+```
+
+On Windows, SmartScreen may warn: choose "More info", then "Run anyway".
+
+## Usage
+
+```bash
+wtdu ~/code            # interactive browser
+wtdu -o ~/code         # plain text list (also when stdout is not a terminal)
+wtdu --json ~/code     # one JSON object
+```
+
+`wtdu [DIRS...]` scans the current directory by default.
+
+| Flag | Meaning |
+|---|---|
+| `-o`, `--text` | Print a plain text list |
+| `--json` | Print JSON (progress goes to stderr) |
+| `-e NAME`, `--exclude NAME` | Also skip directories with this name (repeatable) |
+| `--no-default-excludes` | Also descend into `node_modules`, `.cache`, `.venv`, ... |
+| `-f REGEX`, `--filter REGEX` | Only worktrees whose path or branch matches; `!` negates; smartcase; repeatable |
+| `--no-bare` | Hide bare repositories |
+| `--missing` | Only worktrees whose directory is missing |
+| `--locked` | Only locked worktrees |
+| `--linked` | Hide main checkouts |
+| `-h`, `--help` / `--version` | Help / version |
+
+Exit status: 0 on success, 1 when an argument is not a directory or git is missing, 2 for usage
+errors, 130 when a non-interactive run is interrupted with Ctrl-C.
+
+### Keys
+
+| Key | Action |
+|---|---|
+| Up/Down, `j`/`k` | Move |
+| PgUp/PgDn; Ctrl-D/Ctrl-U | Page; half page |
+| `g`/`G`, Home/End | First; last |
+| Enter, `i`, `l`, Right | Details |
+| `/`, `?` | Search forward, backward |
+| `n`, `N` | Next, previous match |
+| `f` | Filter by path or branch |
+| `B` `!` `L` `*` | Toggle: hide bare, only missing, only locked, hide main |
+| `F` | Clear filters |
+| `s` / `o` / `p` | Sort by size / path / repository (again to reverse) |
+| Space / `u` | Mark and move down / clear marks |
+| `d` | Remove the marked worktrees, or the selected one |
+| `b` | Shell in the selected worktree |
+| `r` | Rescan |
+| `h`, F1 | Help |
+| `q` | Quit |
+
+Row: size, `+` if marked, size bar, flag (`*` main checkout, `!` missing, `L` locked, `B` bare),
+status (`M` modified or untracked files, `?` unknown or not checked yet), path, branch.
+
+### Removal
+
+wtdu removes worktrees only with `git worktree remove`; it never deletes files itself. It refuses
+main checkouts and bare repositories. It asks before removing, and asks again for each `-f`
+(uncommitted changes) or `-f -f` (locked worktree).
+
+## JSON
+
+```json
+{
+  "schema_version": 1,
+  "roots": ["/abs/root"],
+  "total_bytes": 12345,
+  "repo_count": 1,
+  "worktrees": [
+    {
+      "path": "/abs/path",
+      "repo": "/abs/main/path",
+      "branch": "main",
+      "head": "1a2b3c4d",
+      "size_bytes": 12345,
+      "main": true,
+      "bare": false,
+      "locked": false,
+      "lock_reason": null,
+      "missing": false,
+      "dirty": false
+    }
+  ]
+}
+```
+
+Worktrees are ordered largest first, then by path. `branch` is `null` when detached; `dirty` is
+`null` when unknown, missing or bare. Filters apply.
+
+## Platform support
+
+Linux and macOS are the main platforms. Windows support is experimental, as it is in the
+[Blood](https://github.com/anomalyco/blood) compiler wtdu is written in. Windows ARM64 is
+cross-compiled and only smoke-tested (`--version`, `-o`, `--json`): there is no compiler for it, so
+the test suite does not run there.
+
+## Differences from the Python script
+
+wtdu is a port of `tests/reference/wtdu.py`. `-o` output matches it.
+
+New: results appear while the scan runs (no loading screen), multi-select removal, `--json`, and the
+`M`/`?` status column.
+
+Changed:
+
+- Patterns are PCRE, not Python `re`. Ordinary expressions behave the same.
+- `d` is refused until discovery and the row's measurement have finished.
+- Forcing with `-f -f` is offered when git says the working tree is locked, not whenever its message
+  contains the word "locked" (which a path can).
+- Directories whose names are not valid UTF-8 are not searched for repositories. Their files are
+  still counted in sizes.
+- On Windows, sizes are NTFS allocation sizes.
+
+## Building from source
+
+Install [Blood](https://github.com/anomalyco/blood) 0.0.23 (and Clang 16+), then:
+
+```bash
+blood test
+```
+
+```bash
+blood build --release -o wtdu
+```
+
+For a static Linux binary (needs `musl-dev`):
+
+```bash
+BLOOD_CPU=generic blood build --release --target x86_64-unknown-linux-musl -o wtdu
+```
+
+`tests/parity.sh ./wtdu` compares the output with the script's (Linux and macOS, needs `python3`).
+
+## License
+
+MIT

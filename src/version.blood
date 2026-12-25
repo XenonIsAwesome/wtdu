@@ -1,0 +1,5 @@
+namespace wtdu
+
+/// The one place the version lives. `package.blood` repeats it and `release.yml` compares the tag
+/// with what `wtdu --version` prints.
+pub const VERSION: str = "0.1.0"

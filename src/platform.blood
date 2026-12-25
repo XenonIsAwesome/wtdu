@@ -1,0 +1,55 @@
+namespace wtdu
+
+pub fn is_windows() -> bool { std.os.target() is .Windows }
+
+pub fn path_sep() -> str { if is_windows() { "\\" } else { "/" } }
+
+/// The home directory: `HOME`, or `USERPROFILE` on Windows.
+pub fn home_dir() -> str needs { std.sys.Env } {
+    let name: str = if is_windows() { "USERPROFILE" } else { "HOME" }
+    std.sys.Env.var(name).unwrap_or("")
+}
+
+/// Whether `path` is a directory, following symlinks.
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        std.sys.Fs.stat(real)?.kind is .Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+/// `$SHELL`, falling back to `/bin/sh`; on Windows `$SHELL`, `%COMSPEC%`, then `cmd.exe`.
+pub fn shell_program() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("SHELL") is .Some(s) { if s.len() > 0 { return s.clone() } }
+    if is_windows() {
+        if std.sys.Env.var("COMSPEC") is .Some(s) { if s.len() > 0 { return s.clone() } }
+        return "cmd.exe"
+    }
+    "/bin/sh"
+}
+
+/// Runs the user's shell in `dir` with the terminal's stdin, stdout and stderr.
+/// Returns an error message when it could not be started.
+pub fn run_shell(program: str, dir: str) -> Option<str> needs { std.sys.Process } {
+    let argv: Vec<std.bytes.Bytes> = []
+    let word = std.bytes.Bytes.new()
+    word.push_str(program)
+    argv.push(move word)
+    let cmd = std.sys.RawCommand.new(move argv)
+    cmd.in_dir(dir)
+    let failed: Option<str> = .None
+    try {
+        let _ = std.sys.run_raw_inherit(cmd, std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Inherit
+            stdout: std.sys.Stream.Inherit
+            stderr: std.sys.Stream.Inherit
+            own_group: false
+            reset_sigpipe: true
+        })?
+    } catch {
+        std.sys.IoError { .. } => { failed = .Some("cannot start shell: $program") }
+    }
+    failed
+}

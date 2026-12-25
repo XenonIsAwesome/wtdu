@@ -1,0 +1,118 @@
+namespace wtdu
+
+/// A search or filter pattern: a PCRE with smartcase, matched literally when it does not compile.
+pub struct Pattern {
+    pub text: str
+    pub negated: bool
+    priv literal: str
+    priv case_insensitive: bool
+    priv compiled: Option<regex.PcreMatcher>
+}
+
+/// Whether any character of `s` is uppercase (vim's smartcase).
+pub fn has_upper(s: str) -> bool {
+    for c in s.chars() {
+        let ch: std.text.Char = c
+        if std.text.lower_char(ch) != ch { return true }
+    }
+    false
+}
+
+/// Compiles `body`; `text` is what the user typed (with its `!`).
+pub fn pattern(text: str, body: str, negated: bool) -> Pattern {
+    let fold = !has_upper(body)
+    let compiled: Option<regex.PcreMatcher> = .None
+    try {
+        compiled = .Some(regex.compile_pcre_with(body, .{ case_insensitive: fold, need_captures: false })?)
+    } catch {
+        regex.Refused { .. } => { compiled = .None }
+    }
+    Pattern { text: text.clone(), negated, literal: body.clone(), case_insensitive: fold, compiled }
+}
+
+pub fn Pattern.found_in(p: Pattern, hay: str) -> bool {
+    match p.compiled {
+        .Some(m) => {
+            let bytes = std.bytes.of_str(hay)
+            m.is_match(bytes.view_of())
+        }
+        .None => {
+            if p.case_insensitive { lower(hay).contains(lower(p.literal)) } else { hay.contains(p.literal) }
+        }
+    }
+}
+
+/// Lowercases character by character (used for literal matching and path sorting).
+pub fn lower(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        let ch: std.text.Char = c
+        out.push_scalar(std.text.lower_char(ch))
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Whether `p` matches the full path, the `~` path or the branch (before negation).
+pub fn matches(w: Worktree, p: Pattern, home: str, sep: str) -> bool {
+    p.found_in(w.path) || p.found_in(short_path(w.path, home, sep)) || p.found_in(w.branch)
+}
+
+/// The toggle filters and `-f` patterns; every one must hold.
+pub struct Filters {
+    pub no_bare: bool = false
+    pub missing: bool = false
+    pub locked: bool = false
+    /// Hide main checkouts.
+    pub linked: bool = false
+    pub pats: Vec<Pattern> = []
+}
+
+pub fn Filters.add_pattern(mut f: Filters, text: str) {
+    let negated = text.starts_with("!")
+    let body: str = if negated { text[1..].clone() } else { text.clone() }
+    if body.len() > 0 { f.pats.push(pattern(text, body, negated)) }
+}
+
+/// Replaces every pattern with one (the `f` prompt); an empty one clears.
+pub fn Filters.set_pattern(mut f: Filters, text: str) {
+    f.pats.clear()
+    f.add_pattern(text.trim())
+}
+
+pub fn Filters.pattern_text(f: Filters) -> str {
+    let out = ""
+    for i in 0..f.pats.len() {
+        if i > 0 { out.push(" ") }
+        out.push(f.pats[i].text)
+    }
+    out
+}
+
+pub fn Filters.clear(mut f: Filters) {
+    f.no_bare = false
+    f.missing = false
+    f.locked = false
+    f.linked = false
+    f.pats.clear()
+}
+
+pub fn Filters.labels(f: Filters) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.no_bare { out.push("no bare") }
+    if f.missing { out.push("missing only") }
+    if f.locked { out.push("locked only") }
+    if f.linked { out.push("linked only") }
+    for p in f.pats { out.push("path: ${p.text}") }
+    out
+}
+
+pub fn Filters.accepts(f: Filters, w: Worktree, home: str, sep: str) -> bool {
+    if f.no_bare && w.bare { return false }
+    if f.missing && !w.missing { return false }
+    if f.locked && !w.locked { return false }
+    if f.linked && w.main { return false }
+    for p in f.pats {
+        if matches(w, p, home, sep) == p.negated { return false }
+    }
+    true
+}

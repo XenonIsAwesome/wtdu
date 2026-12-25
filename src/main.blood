@@ -1,0 +1,242 @@
+namespace wtdu
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks,
+        terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, wtdu.SystemDisk,
+    } {
+        run()
+    }
+}
+
+priv fn warn(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+priv fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str(text).view_of())?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+/// Absolute, lexically normalised form of a root argument (Python's `abspath`).
+priv fn absolute(arg: str, home: str) -> str needs { std.sys.Fs } {
+    let path = expand_home(arg, home)
+    if !std.path.is_abs_in(std.path.host_flavor(), path) {
+        try {
+            let cwd = std.sys.Fs.resolve(".")?
+            path = std.path.join(cwd, path)
+        } catch {
+            std.sys.IoError { .. } => { return std.path.normalize(path) }
+        }
+    }
+    let out = std.path.normalize(path)
+    let sep = path_sep()
+    while out.len() > 1 && out.ends_with(sep) && !out.ends_with(":$sep") { out = drop_last(out) }
+    out
+}
+
+priv fn run() -> u8 needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, Disk, std.tasks.Tasks,
+    terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    let options = Options {}
+    try {
+        options = parse_args(std.os.args())?
+    } catch {
+        UsageError { message } => {
+            warn(usage_line())
+            warn("wtdu: error: $message")
+            return 2
+        }
+    }
+    if options.help { return emit(help_text()) }
+    if options.version { return emit("wtdu $VERSION\n") }
+
+    let home = home_dir()
+    let roots: Vec<str> = []
+    for arg in options.dirs {
+        let root = absolute(arg, home)
+        if !is_dir(root) {
+            warn("wtdu: not a directory: $root")
+            return 1
+        }
+        roots.push(root)
+    }
+    let env = git_environment()
+    if !git_available(env) {
+        warn("wtdu: git not found on PATH")
+        return 1
+    }
+
+    let batch = options.text || options.json || !std.sys.Stdio.is_tty(1)
+    let request = ScanRequest {
+        scan: 1
+        roots: roots.clone()
+        excludes: exclude_set(options.excludes, options.no_default_excludes)
+        env: env.clone()
+        dirty: options.json || !batch
+    }
+    if batch {
+        run_batch(options, request, home)
+    } else {
+        run_interactive(options, request, home)
+    }
+}
+
+priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, Disk, std.tasks.Tasks, terminal.TermWakeSys,
+} {
+    warn("Scanning ${std.text.join(request.roots, ", ")} ...")
+    let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
+    let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    let board = Board {}
+    let done: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    // Ctrl-C ends a non-interactive run with status 130.
+    try {
+        let watcher = std.sys.Signals.open([std.sys.Signal.Int])?
+        scope {
+            let scanner = fork {
+                run_scan(request, live, events, .None)
+                done.store(true, std.sync.Ordering.Release)
+            }
+            while !done.load(std.sync.Ordering.Acquire) {
+                try {
+                    if std.sys.Signals.wait(watcher, .Some(20_000_000))? is .Some(_) { std.sys.Process.exit(130) }
+                } catch {
+                    std.sys.IoError { .. } => { break }
+                }
+            }
+            scanner.join_ok()
+        }
+        std.sys.Signals.close(move watcher)?
+    } catch {
+        std.sys.IoError { .. } => { run_scan(request, live, events, .None) }
+    }
+    while events.try_recv() is .Ok(ev) { board.apply(ev) }
+    std.sync.Channel.release(move events)
+
+    let sep = path_sep()
+    let picked = report_order(board.wts, options.filters, home, sep)
+    if options.json {
+        return emit("${json_report(request.roots, board.wts, picked)}\n")
+    }
+    let out = ""
+    for i in picked {
+        out.push(text_line(board.wts[i], home, sep))
+        out.push("\n")
+    }
+    let status = emit(out)
+    warn(total_line(board.wts, picked))
+    status
+}
+
+priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8 needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, Disk, std.tasks.Tasks,
+    terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    let sep = path_sep()
+    let label: Vec<str> = []
+    for r in request.roots { label.push(short_path(r, home, sep)) }
+    let filters = Filters {
+        no_bare: options.filters.no_bare
+        missing: options.filters.missing
+        locked: options.filters.locked
+        linked: options.filters.linked
+    }
+    for p in options.filters.pats { filters.add_pattern(p.text) }
+    let app = App {
+        board: Board {}
+        filters
+        env: request.env.clone()
+        roots_label: std.text.join(label, ", ")
+        home: home.clone()
+        sep: sep.clone()
+    }
+
+    let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
+    let requests: std.sync.Channel<ScanRequest> = std.sync.Channel.new(0)
+    let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
+    let wake = terminal.WakeChannel.open()
+    let waker = wake.waker()
+    match move requests.try_send(request.clone()) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+    let status: u8 = 0
+    scope {
+        let scanner = fork {
+            loop {
+                try {
+                    let next = requests.recv()?
+                    run_scan(next, live, events, .Some(waker))
+                } catch {
+                    std.sync.ChannelClosed { .. } => { break }
+                }
+            }
+        }
+        loop {
+            let config = tui.RunConfig { mouse: false, kitty: false }
+            let rt = tui.Runtime.new<ScanEvent>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+            // The terminal's own colors, so light and dark terminals both read well.
+            rt.theme = tui.Theme { depth: rt.caps.color }
+            app.effect = .None
+            let code = tui.run(
+                mut rt, mut app, config, wake, events,
+                { mut a, mut v => draw(mut a, mut v) },
+                { mut a, move ev =>
+                    a.board.apply(ev)
+                    .Redraw
+                },
+                { mut a, ev, _ =>
+                    let effect = handle_event(mut a, ev)
+                    if effect == .Rescan {
+                        live.store(a.board.scan, std.sync.Ordering.Release)
+                        let again = ScanRequest {
+                            scan: a.board.scan
+                            roots: request.roots.clone()
+                            excludes: request.excludes.clone()
+                            env: request.env.clone()
+                            dirty: true
+                        }
+                        match move requests.try_send(move again) {
+                            .Ok(_) => {}
+                            .Err(_) => {}
+                        }
+                    }
+                    if effect == .Shell || effect == .Quit {
+                        a.effect = effect
+                        .Quit
+                    } else {
+                        .Redraw
+                    }
+                },
+            )
+            if app.effect == .Shell {
+                if run_shell(shell_program(), app.shell_dir) is .Some(problem) { app.message = problem }
+                continue
+            }
+            status = if code == 0 { 0u8 } else { 1u8 }
+            break
+        }
+        // The terminal is restored; do not wait for git or a measurement still in flight.
+        std.sys.Process.exit(status)
+        live.store(0, std.sync.Ordering.Release)
+        std.sync.Channel.close(requests)
+        scanner.join_ok()
+    }
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move events)
+    terminal.WakeChannel.close(move wake)
+    status
+}
+
+/// Applies one terminal event to the app.
+pub fn handle_event(mut a: App, ev: terminal.Event) -> Effect needs { std.sys.Process } {
+    if ev is .Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+        return a.press(code, mods)
+    }
+    .None
+}

@@ -1,0 +1,101 @@
+namespace wtdu
+
+/// Text and JSON order: largest first, then path.
+pub fn cmp_report(a: Worktree, b: Worktree) -> Ordering {
+    let by_size = b.size.cmp(a.size)
+    if by_size != .Equal { return by_size }
+    cmp_str(a.path, b.path)
+}
+
+/// Indices into `wts` that pass `flt`, largest first.
+pub fn report_order(wts: Vec<Worktree>, flt: Filters, home: str, sep: str) -> Vec<u64> {
+    let picked: Vec<u64> = []
+    for i in 0..wts.len() {
+        if flt.accepts(wts[i], home, sep) { picked.push(i) }
+    }
+    picked.sort_by { (a: u64, b: u64) -> Ordering => cmp_report(wts[a], wts[b]) }
+    picked
+}
+
+pub fn text_line(w: Worktree, home: str, sep: str) -> str {
+    "${fmt_size(w.size)} ${flag_of(w)} ${short_path(w.path, home, sep)}  [${w.branch}]"
+}
+
+pub fn repo_count(wts: Vec<Worktree>, picked: Vec<u64>) -> u64 {
+    let repos: Set<str> = []
+    for i in picked { repos.insert(wts[i].repo.clone()) }
+    repos.len()
+}
+
+pub fn total_bytes(wts: Vec<Worktree>, picked: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for i in picked { total += wts[i].size }
+    total
+}
+
+pub fn total_line(wts: Vec<Worktree>, picked: Vec<u64>) -> str {
+    "Total: ${fmt_size_trimmed(total_bytes(wts, picked))}  worktrees: ${picked.len()}  repos: ${repo_count(wts, picked)}"
+}
+
+@derive(std.Json)
+pub struct JsonWorktree {
+    pub path: str
+    pub repo: str
+    pub branch: Option<str>
+    pub head: str
+    pub size_bytes: u64
+    pub main: bool
+    pub bare: bool
+    pub locked: bool
+    pub lock_reason: Option<str>
+    pub missing: bool
+    pub dirty: Option<bool>
+}
+
+@derive(std.Json)
+pub struct JsonReport {
+    pub schema_version: u64
+    pub roots: Vec<str>
+    pub total_bytes: u64
+    pub repo_count: u64
+    pub worktrees: Vec<JsonWorktree>
+}
+
+pub fn json_worktree(w: Worktree) -> JsonWorktree {
+    let branch: Option<str> = if w.branch == "(detached)" { .None } else { .Some(w.branch.clone()) }
+    let reason: Option<str> = if w.locked && w.lock_reason.len() > 0 { .Some(w.lock_reason.clone()) } else { .None }
+    let dirty: Option<bool> = if w.missing || w.bare {
+        .None
+    } else {
+        match w.dirty {
+            .Unknown => .None
+            .Clean => .Some(false)
+            .Modified => .Some(true)
+        }
+    }
+    JsonWorktree {
+        path: w.path.clone()
+        repo: w.repo.clone()
+        branch
+        head: w.head.clone()
+        size_bytes: w.size
+        main: w.main
+        bare: w.bare
+        locked: w.locked
+        lock_reason: reason
+        missing: w.missing
+        dirty
+    }
+}
+
+pub fn json_report(roots: Vec<str>, wts: Vec<Worktree>, picked: Vec<u64>) -> str {
+    let rows: Vec<JsonWorktree> = []
+    for i in picked { rows.push(json_worktree(wts[i])) }
+    std.json.encode(JsonReport {
+        schema_version: 1
+        roots: roots.clone()
+        total_bytes: total_bytes(wts, picked)
+        repo_count: repo_count(wts, picked)
+        worktrees: rows
+    })
+}

@@ -1,0 +1,83 @@
+namespace wtdu
+
+/// A worktree queued for removal. Removal only ever happens through `git worktree remove`.
+pub struct Target {
+    pub path: str
+    pub repo: str
+    pub main: bool
+    pub bare: bool
+    pub locked: bool
+    pub lock_reason: str
+    pub missing: bool
+}
+
+pub fn target_of(w: Worktree) -> Target {
+    Target {
+        path: w.path.clone()
+        repo: w.repo.clone()
+        main: w.main
+        bare: w.bare
+        locked: w.locked
+        lock_reason: w.lock_reason.clone()
+        missing: w.missing
+    }
+}
+
+pub const REFUSAL: str = "Refusing to remove the main checkout / bare repo."
+
+/// The result of one `git worktree remove` attempt.
+pub enum Attempt {
+    Removed
+    /// Ask before retrying with `force` `-f` flags.
+    Escalate { force: u64, question: Vec<str> }
+    /// Escalation cannot help.
+    Failed { output: Vec<str> }
+}
+
+/// Runs `git worktree remove` with `force` `-f` flags and says what to do next.
+pub fn attempt_removal(env: Vec<str>, t: Target, force: u64) -> Attempt needs { std.sys.Process } {
+    if t.main || t.bare { return .Failed { output: [REFUSAL.clone()] } }
+    // Fix stale links first (e.g. the main repo was moved), else removal fails with
+    // "validation failed ... is not a .git file".
+    if force == 0 && !t.missing {
+        let _ = run_git(env, ["worktree", "repair", t.path.clone()], t.repo, 0)
+    }
+    let args: Vec<str> = ["worktree", "remove"]
+    for _ in 0..force { args.push("-f") }
+    args.push(t.path.clone())
+    let out = run_git(env, args, t.repo, 0)
+    if out.ok { return .Removed }
+
+    let lines: Vec<str> = []
+    for line in out.text.lines() { lines.push(line.clone()) }
+    let first: str = if lines.len() > 0 { lines[0].clone() } else { "unknown error" }
+    let locked = t.locked || out.text.contains("locked working tree")
+    let next: u64 = if locked { 2 } else { 1 }
+    if next <= force {
+        if lines.len() == 0 { lines.push("failed") }
+        return .Failed { output: lines }
+    }
+    let question: Vec<str> = ["git: $first", ""]
+    if locked {
+        question.push(if t.lock_reason.len() > 0 { "Worktree is locked: ${t.lock_reason}" } else { "Worktree is locked" })
+        question.push("Unlock and remove anyway (git worktree remove -f -f)?")
+    } else {
+        question.push("Force removal (-f, discards changes)?")
+    }
+    .Escalate { force: next, question }
+}
+
+/// A removal in progress: one confirmation for the batch, then one per forced removal.
+pub struct Removal {
+    pub queue: Vec<Target> = []
+    pub at: u64 = 0
+    pub force: u64 = 0
+    pub batch: bool = false
+    pub removed: u64 = 0
+    pub skipped: u64 = 0
+    pub failed: u64 = 0
+}
+
+pub fn Removal.summary(r: Removal) -> str {
+    "Removed: ${r.removed}  Skipped: ${r.skipped}  Failed: ${r.failed}"
+}

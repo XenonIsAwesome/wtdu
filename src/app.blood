@@ -1,0 +1,138 @@
+namespace wtdu
+
+@derive(std.Eq, Copy)
+pub enum Screen {
+    List
+    /// A message box; any key closes it.
+    Popup
+    /// A one-line input on the bottom row.
+    SearchForward
+    SearchBackward
+    FilterInput
+    /// `y` starts the queued removal.
+    ConfirmRemove
+    /// `y` retries the current target with more force.
+    ConfirmForce
+    /// The full error of a removal that cannot be forced.
+    RemoveError
+}
+
+/// What the terminal loop has to do for the app after a key.
+@derive(std.Eq, Copy)
+pub enum Effect {
+    None
+    Quit
+    Shell
+    Rescan
+}
+
+/// The whole state of the interactive UI. It has no terminal in it, so tests drive it directly.
+pub struct App {
+    pub board: Board
+    pub filters: Filters
+    pub env: Vec<str>
+    pub roots_label: str
+    pub home: str
+    pub sep: str
+    pub key: SortKey = .Size
+    pub desc: bool = true
+    /// The chosen worktree; empty until a key is pressed, which keeps the first row selected.
+    pub chosen: str = ""
+    pub cursor: u64 = 0
+    pub top: u64 = 0
+    /// Rows the list has room for, from the last frame.
+    pub page: u64 = 20
+    pub marks: Set<str> = []
+    pub message: str = ""
+    pub search: Option<Pattern> = .None
+    pub search_forward: bool = true
+    pub screen: Screen = .List
+    pub input: str = ""
+    pub title: str = ""
+    pub lines: Vec<str> = []
+    pub removal: Removal = Removal {}
+    pub shell_dir: str = ""
+    /// Why the terminal loop was asked to stop.
+    pub effect: Effect = .None
+}
+
+/// Indices of the rows the filters let through, in display order.
+pub fn App.rows(a: App) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..a.board.wts.len() {
+        if a.filters.accepts(a.board.wts[i], a.home, a.sep) { out.push(i) }
+    }
+    let key = a.key
+    let desc = a.desc
+    out.sort_by { (x: u64, y: u64) -> Ordering => cmp_worktrees(a.board.wts[x], a.board.wts[y], key, desc) }
+    out
+}
+
+/// The row the selection is on: it follows the chosen worktree wherever it sorts to.
+pub fn App.selected(a: App, rows: Vec<u64>) -> u64 {
+    if rows.len() == 0 { return 0 }
+    if a.chosen.len() > 0 {
+        for i in 0..rows.len() {
+            if a.board.wts[rows[i]].path == a.chosen { return i }
+        }
+    } else {
+        return 0
+    }
+    if a.cursor < rows.len() { a.cursor } else { rows.len() - 1 }
+}
+
+pub fn App.select(mut a: App, rows: Vec<u64>, at: u64) {
+    if rows.len() == 0 {
+        a.cursor = 0
+        a.chosen = ""
+        return
+    }
+    let i = if at < rows.len() { at } else { rows.len() - 1 }
+    a.cursor = i
+    a.chosen = a.board.wts[rows[i]].path.clone()
+}
+
+/// After a filter change: keep the selection if still visible, else go to the top.
+pub fn App.refilter(mut a: App) {
+    let rows = a.rows()
+    if a.chosen.len() > 0 {
+        for i in 0..rows.len() {
+            if a.board.wts[rows[i]].path == a.chosen {
+                a.cursor = i
+                return
+            }
+        }
+    }
+    a.chosen = ""
+    a.cursor = 0
+    a.top = 0
+}
+
+/// Keeps the selection inside the window of `page` rows.
+pub fn App.scroll_to(mut a: App, page: u64) {
+    a.page = if page == 0 { 1 } else { page }
+    let rows = a.rows()
+    let sel = a.selected(rows)
+    a.cursor = sel
+    if sel < a.top { a.top = sel }
+    if sel >= a.top + a.page { a.top = sel - a.page + 1 }
+}
+
+pub fn App.popup(mut a: App, title: str, move lines: Vec<str>) {
+    a.screen = .Popup
+    a.title = title.clone()
+    a.lines = lines
+}
+
+/// Count and total size of the marked rows.
+pub fn App.marked(a: App) -> (u64, u64) {
+    let count: u64 = 0
+    let size: u64 = 0
+    for w in a.board.wts {
+        if a.marks.contains(w.path) {
+            count += 1
+            size += w.size
+        }
+    }
+    (count, size)
+}

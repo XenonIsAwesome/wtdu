@@ -183,7 +183,7 @@ Empty states: `No worktrees match the filters (press F to clear them).` and `No 
 ### 6.1 Live results
 
 - **LIVE-1** The list view appears immediately. There is no separate loading screen.
-- **LIVE-2** Rows appear as git queries return. The footer shows the phase and progress
+- **LIVE-2** Git queries run while discovery is still walking, and rows appear as they return. The footer shows the phase and progress
   (directories and repos found while scanning; done/total while measuring).
 - **LIVE-3** Measuring starts only after discovery has finished, so nested worktrees are excluded
   correctly. Unmeasured rows show `...` instead of a size and have no bar. Rows re-sort as sizes

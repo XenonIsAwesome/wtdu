@@ -64,21 +64,7 @@ pub fn run_scan(
     let scan = req.scan
     let sep = path_sep()
 
-    let candidates: Vec<str> = []
-    let stack: Vec<str> = []
-    for r in req.roots { stack.push(r.clone()) }
-    let dirs: u64 = 0
-    while (try stack.pop()).ok() is .Some(dir) {
-        if superseded(live, scan) { return }
-        dirs += 1
-        let v = visit(dir, req.excludes, sep)
-        if v.candidate { candidates.push(dir.clone()) }
-        for child in v.children { stack.push(child.clone()) }
-        if dirs % 64 == 0 { publish(events, waker, .Walking { scan, dirs, found: candidates.len() }) }
-    }
-    publish(events, waker, .Walking { scan, dirs, found: candidates.len() })
-
-    let wts = query_all(req, candidates, live, events, waker)
+    let wts = discover_all(req, sep, live, events, waker)
     if superseded(live, scan) { return }
     measure_all(req, wts, live, events, waker)
     if superseded(live, scan) { return }
@@ -89,41 +75,96 @@ priv fn superseded(live: std.sync.Atomic<u64>, scan: u64) -> bool {
     live.load(std.sync.Ordering.Acquire) != scan
 }
 
-/// Asks git about every candidate, `WORKERS` at a time, reporting worktrees as repositories answer.
-priv fn query_all(
+/// Walks the roots and asks git about each repository as it is found, so worktrees show up while
+/// the walk is still going. Worker 0 walks; `WORKERS` others query. Returns once both are done.
+priv fn discover_all(
     req: ScanRequest,
-    candidates: Vec<str>,
+    sep: str,
     live: std.sync.Atomic<u64>,
     events: std.sync.Channel<ScanEvent>,
     waker: Option<terminal.Waker>,
 ) -> Vec<Worktree> needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, terminal.TermWakeSys } {
     let scan = req.scan
-    let total = candidates.len()
-    publish(events, waker, .Querying { scan, done: 0, total })
-    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let candidates: std.sync.Channel<str> = std.sync.Channel.new(0)
+    let walked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let total: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let done: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
     let seen: std.sync.Mutex<Set<str>> = std.sync.Mutex.new([])
-    let found = std.tasks.run_workers(WORKERS) { _ =>
+    let found = std.tasks.run_workers(WORKERS + 1) { index =>
         let mine: Vec<Worktree> = []
-        loop {
-            let i = next.fetch_add(1, std.sync.Ordering.AcqRel)
-            if i >= total || superseded(live, scan) { break }
-            let records = list_worktrees(req.env, candidates[i])
-            let fresh = seen.with { mut s => worktrees_of(records, mut s, is_windows()) }
-            for w in fresh {
-                publish(events, waker, .Found { scan, worktree: w.clone() })
-                mine.push(w.clone())
+        if index == 0 {
+            walk(req, sep, candidates, total, live, events, waker)
+            walked.store(true, std.sync.Ordering.Release)
+            publish(events, waker, .Querying {
+                scan
+                done: done.load(std.sync.Ordering.Acquire)
+                total: total.load(std.sync.Ordering.Acquire)
+            })
+            std.sync.Channel.close(candidates)
+        } else {
+            loop {
+                try {
+                    let dir = candidates.recv()?
+                    if superseded(live, scan) { break }
+                    let records = list_worktrees(req.env, dir)
+                    let fresh = seen.with { mut s => worktrees_of(records, mut s, is_windows()) }
+                    for w in fresh {
+                        publish(events, waker, .Found { scan, worktree: w.clone() })
+                        mine.push(w.clone())
+                    }
+                    let now = done.fetch_add(1, std.sync.Ordering.AcqRel) + 1
+                    // Until the walk ends, the footer counts directories instead.
+                    if walked.load(std.sync.Ordering.Acquire) {
+                        publish(events, waker, .Querying { scan, done: now, total: total.load(std.sync.Ordering.Acquire) })
+                    }
+                } catch {
+                    std.sync.ChannelClosed { .. } => { break }
+                }
             }
-            publish(events, waker, .Querying { scan, done: done.fetch_add(1, std.sync.Ordering.AcqRel) + 1, total })
         }
         mine
     }
+    while candidates.try_recv() is .Ok(_) {}
+    std.sync.Channel.release(move candidates)
     let _ = std.sync.Mutex.into_inner(move seen)
     let wts: Vec<Worktree> = []
     for batch in found {
         for w in batch { wts.push(w.clone()) }
     }
     wts
+}
+
+/// Sends every repository under the roots to `candidates`, counting them in `total`.
+priv fn walk(
+    req: ScanRequest,
+    sep: str,
+    candidates: std.sync.Channel<str>,
+    total: std.sync.Atomic<u64>,
+    live: std.sync.Atomic<u64>,
+    events: std.sync.Channel<ScanEvent>,
+    waker: Option<terminal.Waker>,
+) needs { std.sys.Fs, terminal.TermWakeSys } {
+    let scan = req.scan
+    let stack: Vec<str> = []
+    for r in req.roots { stack.push(r.clone()) }
+    let dirs: u64 = 0
+    let found: u64 = 0
+    while (try stack.pop()).ok() is .Some(dir) {
+        if superseded(live, scan) { return }
+        dirs += 1
+        let v = visit(dir, req.excludes, sep)
+        if v.candidate {
+            found += 1
+            total.store(found, std.sync.Ordering.Release)
+            match move candidates.try_send(dir.clone()) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        }
+        for child in v.children { stack.push(child.clone()) }
+        if dirs % 64 == 0 { publish(events, waker, .Walking { scan, dirs, found }) }
+    }
+    publish(events, waker, .Walking { scan, dirs, found })
 }
 
 /// Measures every worktree and then, when asked, runs `git status` in it.

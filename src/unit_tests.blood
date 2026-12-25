@@ -1,0 +1,218 @@
+namespace wtdu
+
+test "porcelain: records, flags and lock reasons" {
+    let out = "worktree /r\nHEAD 1234567890abcdef\nbranch refs/heads/main\n\nworktree /r/w\nHEAD abcdef0123456789\ndetached\nlocked why not\n\nworktree /gone\nHEAD 0000000000000000\nbranch refs/heads/feat/x\nprunable gitdir file points to non-existent location\n\nworktree /b.git\nbare\nsomething new\n"
+    let r = parse_porcelain(out)
+    assert r.len() == 4
+    assert r[0].path == "/r" && r[0].head == "12345678" && r[0].branch == "main" && !r[0].locked
+    assert r[1].branch == "(detached)" && r[1].locked && r[1].lock_reason == "why not"
+    assert r[2].branch == "feat/x" && r[2].prunable
+    assert r[3].bare && r[3].head == ""
+}
+
+test "porcelain: CRLF, a missing final newline, and empty output" {
+    let r = parse_porcelain("worktree C:/r\r\nHEAD 12\r\nlocked\r\n")
+    assert r.len() == 1 && r[0].path == "C:/r" && r[0].head == "12" && r[0].locked && r[0].lock_reason == ""
+    assert parse_porcelain("").len() == 0
+}
+
+priv fn accepted(filters: Vec<str>) -> Vec<str> {
+    let f = Filters {}
+    for p in filters { f.add_pattern(p) }
+    let out: Vec<str> = []
+    let board = sample_board()
+    for w in board.wts {
+        if f.accepts(w, "/h", "/") { out.push(w.branch.clone()) }
+    }
+    out
+}
+
+test "filtering: smartcase" {
+    assert accepted(["feature"]) == ["feature-x"]
+    assert accepted(["Feature"]) == ["feature-x"]
+    assert accepted(["FEATURE"]) == []
+}
+
+test "filtering: negation, several patterns, the ~ path and the branch" {
+    assert accepted(["!a"]) == ["hold"]
+    assert accepted(["a-wt", "!old"]) == ["feature-x"]
+    assert accepted(["^~/b"]) == ["(detached)", "hold"]
+    assert accepted(["^hold$"]) == ["hold"]
+    assert accepted(["!"]).len() == 5
+}
+
+test "filtering: an invalid regex matches literally, still smartcase" {
+    let p = pattern("A(b", "A(b", false)
+    assert p.found_in("xA(by") && !p.found_in("xa(by")
+    assert pattern("a(b", "a(b", false).found_in("XA(BY")
+}
+
+priv fn shown(f: Filters) -> u64 {
+    let n: u64 = 0
+    for w in sample_board().wts {
+        if f.accepts(w, "/h", "/") { n += 1 }
+    }
+    n
+}
+
+test "filtering: toggles" {
+    assert shown(Filters { no_bare: true }) == 4
+    assert shown(Filters { missing: true }) == 1
+    assert shown(Filters { locked: true }) == 1
+    assert shown(Filters { linked: true }) == 4
+}
+
+test "sorting: size, path and repo, both ways" {
+    let app = sample_app()
+    assert app.visible("/h") == ["a-wt/Feature", "b-wt/lock", "a", "b.git", "a-wt/gone"]
+    app.desc = false
+    assert app.visible("/h") == ["a-wt/gone", "b.git", "a", "b-wt/lock", "a-wt/Feature"]
+    app.key = .Path
+    assert app.visible("/h") == ["a", "a-wt/Feature", "a-wt/gone", "b-wt/lock", "b.git"]
+    app.desc = true
+    assert app.visible("/h") == ["b.git", "b-wt/lock", "a-wt/gone", "a-wt/Feature", "a"]
+    app.key = .Repo
+    app.desc = false
+    assert app.visible("/h")[4] == "b.git" || app.visible("/h")[3] == "b.git"
+}
+
+test "sorting: unmeasured rows come last under size, in both directions" {
+    let board = sample_board()
+    board.wts[1].measured = false
+    let app = app_of(board, [], "/h")
+    assert app.visible("/h")[4] == "a-wt/Feature"
+    app.desc = false
+    assert app.visible("/h")[4] == "a-wt/Feature"
+}
+
+test "report order: largest first, then path" {
+    let board = sample_board()
+    board.wts[0].size = 9000
+    let picked = report_order(board.wts, Filters {}, "/h", "/")
+    assert board.wts[picked[0]].path == "/h/a" && board.wts[picked[1]].path == "/h/a-wt/Feature"
+}
+
+test "size formatting matches the script" {
+    assert fmt_size(0) == "    0.0 B  "
+    assert fmt_size(1023) == " 1023.0 B  "
+    assert fmt_size(1024) == "    1.0 KiB"
+    // Python rounds the exact halves to even.
+    assert fmt_size(1280) == "    1.2 KiB"
+    assert fmt_size(1792) == "    1.8 KiB"
+    assert fmt_size(5 * 1024 * 1024) == "    5.0 MiB"
+    assert fmt_size(3 * 1024 * 1024 * 1024) == "    3.0 GiB"
+    assert fmt_size(2048 * 1024 * 1024 * 1024 * 1024) == " 2048.0 TiB"
+    assert fmt_size_trimmed(1536) == "1.5 KiB"
+}
+
+test "path shortening, Unix and Windows forms" {
+    assert short_path("/home/u", "/home/u", "/") == "~"
+    assert short_path("/home/u/x", "/home/u", "/") == "~/x"
+    assert short_path("/home/uu/x", "/home/u", "/") == "/home/uu/x"
+    assert short_path("/x", "", "/") == "/x"
+    assert short_path("C:\\Users\\u\\code", "C:\\Users\\u", "\\") == "~\\code"
+    assert short_path("D:\\code", "C:\\Users\\u", "\\") == "D:\\code"
+    assert native_path("C:/Users/u/code", true) == "C:\\Users\\u\\code"
+    assert native_path("/a/b", false) == "/a/b"
+}
+
+test "flags and bars" {
+    let board = sample_board()
+    let flags = ""
+    for w in board.wts { flags.push(flag_of(w)) }
+    assert flags == "* !BL"
+    assert size_bar(0, 0) == "          "
+    assert size_bar(10, 10) == "##########"
+    assert size_bar(25, 100) == "##        "
+    assert size_bar(35, 100) == "####      "
+}
+
+test "text lines and totals" {
+    let board = sample_board()
+    assert text_line(board.wts[0], "/h", "/") == "    4.9 KiB * ~/a  [main]"
+    let picked = report_order(board.wts, Filters {}, "/h", "/")
+    assert total_line(board.wts, picked) == "Total: 20.6 KiB  worktrees: 5  repos: 2"
+}
+
+test "JSON output" {
+    let board = sample_board()
+    board.wts[0].dirty = .Modified
+    board.wts[4].dirty = .Clean
+    let out = json_report(["/h"], board.wts, [0, 3, 4])
+    let want: str = std.text.join([
+        "{\"schema_version\":1,\"roots\":[\"/h\"],\"total_bytes\":12100,\"repo_count\":2,\"worktrees\":[",
+        "{\"path\":\"/h/a\",\"repo\":\"/h/a\",\"branch\":\"main\",\"head\":\"1a2b3c4d\",\"size_bytes\":5000,\"main\":true,\"bare\":false,\"locked\":false,\"lock_reason\":null,\"missing\":false,\"dirty\":true},",
+        "{\"path\":\"/h/b.git\",\"repo\":\"/h/b.git\",\"branch\":null,\"head\":\"1a2b3c4d\",\"size_bytes\":100,\"main\":false,\"bare\":true,\"locked\":false,\"lock_reason\":null,\"missing\":false,\"dirty\":null},",
+        "{\"path\":\"/h/b-wt/lock\",\"repo\":\"/h/b.git\",\"branch\":\"hold\",\"head\":\"1a2b3c4d\",\"size_bytes\":7000,\"main\":false,\"bare\":false,\"locked\":true,\"lock_reason\":\"keep\",\"missing\":false,\"dirty\":false}]}",
+    ], "")
+    assert out == want
+}
+
+priv fn parsed(args: Vec<str>) -> Option<Options> {
+    try { .Some(parse_args(args)?) } catch { UsageError { .. } => .None }
+}
+
+test "arguments: forms argparse accepts" {
+    assert parsed([]) is .Some(_)
+    if parsed(["-oe", "x", "--exclude=y", "-ez", "--filt", "a b", "d1", "--", "-d2"]) is .Some(o) {
+        assert o.text && o.excludes == ["x", "y", "z"] && o.dirs == ["d1", "-d2"]
+        assert o.filters.pattern_text() == "a b"
+    } else {
+        assert false
+    }
+    if parsed(["--json", "--no-bare", "--missing", "--locked", "--linked", "--version"]) is .Some(o) {
+        assert o.json && o.version && o.filters.no_bare && o.filters.missing && o.filters.locked && o.filters.linked
+    } else {
+        assert false
+    }
+}
+
+test "arguments: usage errors" {
+    assert parsed(["--nope"]) is .None
+    assert parsed(["-z"]) is .None
+    assert parsed(["-e"]) is .None
+    assert parsed(["-e", "-o"]) is .None
+    assert parsed(["--l"]) is .None
+    assert parsed(["--text=1"]) is .None
+}
+
+test "home expansion" {
+    assert expand_home("~", "/h") == "/h"
+    assert expand_home("~/x", "/h") == "/h/x"
+    assert expand_home("x/~", "/h") == "x/~"
+}
+
+test "editing the input line" {
+    assert drop_last("ab") == "a" && drop_last("") == ""
+    assert drop_last("aé") == "a"
+    assert drop_word("one two  ") == "one "
+    assert drop_word("one") == ""
+}
+
+test "version: the first line is the program's version, then compiler, os and arch" {
+    let lines: Vec<str> = []
+    for line in version_text("x86_64").lines() { lines.push(line.clone()) }
+    assert lines.len() == 4
+    assert lines[0] == "wtdu $VERSION" && lines[1] == "compiler: blood $TOOLCHAIN"
+    assert lines[2].starts_with("os: ") && lines[3] == "arch: x86_64"
+    assert normal_arch("arm64\n") == "aarch64" && normal_arch("AMD64") == "x86_64" && normal_arch("") == "unknown"
+}
+
+test "jobs: chosen by the search and the machine, --jobs wins" {
+    assert walk_jobs(0, 8, 0) == 1 && walk_jobs(0, 8, 1) == 1
+    assert walk_jobs(0, 8, 3) == 3 && walk_jobs(0, 8, 500) == 16
+    assert walk_jobs(0, 2, 500) == 8 && walk_jobs(0, 128, 500) == 16 && walk_jobs(0, 0, 500) == 4
+    assert walk_jobs(2, 8, 0) == 2 && walk_jobs(1000, 1, 500) == MAX_JOBS
+}
+
+test "cli: --bench and --jobs" {
+    let cases: Vec<Vec<str>> = [["--bench", "-j", "3"], ["--bench", "--jobs", "3"], ["--jobs=3", "-j3", "--bench"]]
+    for args in cases {
+        let parsed: Option<Options> = try { .Some(parse_args(args)?) } catch { UsageError { .. } => .None }
+        assert parsed is .Some(o) && o.bench && o.jobs == 3
+    }
+    for bad in ["0", "x", ""] {
+        let parsed: Option<Options> = try { .Some(parse_args(["--jobs=$bad"])?) } catch { UsageError { .. } => .None }
+        assert parsed is .None
+    }
+}

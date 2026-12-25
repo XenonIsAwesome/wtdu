@@ -1,0 +1,92 @@
+namespace wtdu
+
+@derive(std.Eq, Copy)
+pub enum Phase {
+    Walking
+    Querying
+    Measuring
+    Finished
+}
+
+/// Everything known about the current scan, built up from its events.
+pub struct Board {
+    pub scan: u64 = 1
+    pub wts: Vec<Worktree> = []
+    priv index: Map<str, u64> = []
+    pub phase: Phase = .Walking
+    pub dirs: u64 = 0
+    pub found: u64 = 0
+    pub done: u64 = 0
+    pub total: u64 = 0
+}
+
+pub fn Board.apply(mut b: Board, ev: ScanEvent) {
+    match ev {
+        .Walking { scan, dirs, found } => {
+            if scan != b.scan { return }
+            b.phase = .Walking
+            // Walkers report independently, so counts can arrive out of order.
+            if dirs > b.dirs { b.dirs = dirs }
+            if found > b.found { b.found = found }
+        }
+        .Querying { scan, done, total } => {
+            if scan != b.scan { return }
+            b.phase = .Querying
+            // Workers report independently, so counts can arrive out of order.
+            if done > b.done || done == 0 { b.done = done }
+            b.total = total
+        }
+        .Found { scan, worktree } => {
+            if scan != b.scan || b.index.contains(worktree.path) { return }
+            b.index.insert(worktree.path.clone(), b.wts.len())
+            b.wts.push(worktree.clone())
+        }
+        .Measuring { scan, total } => {
+            if scan != b.scan { return }
+            b.phase = .Measuring
+            b.done = 0
+            b.total = total
+        }
+        .Sized { scan, path, size } => {
+            if scan != b.scan { return }
+            b.done += 1
+            if b.index.lookup(path) is .Some(i) {
+                b.wts[i].size = size
+                b.wts[i].measured = true
+            }
+        }
+        .Checked { scan, path, dirty } => {
+            if scan != b.scan { return }
+            if b.index.lookup(path) is .Some(i) { b.wts[i].dirty = dirty }
+        }
+        .Finished { scan } => {
+            if scan != b.scan { return }
+            b.phase = .Finished
+        }
+    }
+}
+
+
+pub fn Board.remove(mut b: Board, path: str) {
+    let kept: Vec<Worktree> = []
+    for w in b.wts {
+        if w.path != path { kept.push(w.clone()) }
+    }
+    b.wts = kept
+    let index: Map<str, u64> = []
+    for i in 0..b.wts.len() { index.insert(b.wts[i].path.clone(), i) }
+    b.index = index
+}
+
+/// Forgets everything and moves on to the next scan number.
+pub fn Board.restart(mut b: Board) {
+    b.scan += 1
+    b.wts.clear()
+    let index: Map<str, u64> = []
+    b.index = index
+    b.phase = .Walking
+    b.dirs = 0
+    b.found = 0
+    b.done = 0
+    b.total = 0
+}

@@ -1,0 +1,68 @@
+namespace wtdu
+
+/// What one `git` call produced. `ok` is false for a non-zero exit, a timeout or a failed spawn.
+pub struct GitResult {
+    pub ok: bool
+    pub stdout: str
+    /// `stdout` then `stderr`, trimmed (the script's `run_git`).
+    pub text: str
+}
+
+/// The environment git runs in: ours, plus no optional locks and no terminal prompts.
+pub fn git_environment() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for entry in std.sys.Env.vars_bytes() {
+        try {
+            let key = std.text.from_utf8_slice(entry.key.view_of())?
+            let value = std.text.from_utf8_slice(entry.value.view_of())?
+            if key != "GIT_OPTIONAL_LOCKS" && key != "GIT_TERMINAL_PROMPT" { out.push("$key=$value") }
+        } catch {
+            std.Malformed { .. } => { continue }
+        }
+    }
+    out.push("GIT_OPTIONAL_LOCKS=0")
+    out.push("GIT_TERMINAL_PROMPT=0")
+    out
+}
+
+/// Runs `git args...` in `cwd` (empty: ours). `timeout_ns` 0 means no limit.
+pub fn run_git(env: Vec<str>, args: Vec<str>, cwd: str, timeout_ns: u64) -> GitResult needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = cwd.clone()
+    cmd.env = .Some(env.clone())
+    cmd.timeout_ns = timeout_ns
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        let ok = match out.status {
+            .Code { code } => code == 0 && !out.timed_out
+            _ => false
+        }
+        let both = out.stdout.clone()
+        both.push(out.stderr)
+        GitResult { ok, stdout: out.stdout.clone(), text: both.trim().clone() }
+    } catch {
+        std.sys.IoError { path, .. } => GitResult { ok: false, stdout: "", text: "cannot run git: $path" }
+    }
+}
+
+/// Whether `git` is on `PATH`.
+pub fn git_available(env: Vec<str>) -> bool needs { std.sys.Process } {
+    run_git(env, ["--version"], "", 0).ok
+}
+
+pub const LIST_TIMEOUT_NS: u64 = 30_000_000_000
+
+/// The worktrees of the repository at `dir`; a failure or timeout yields none.
+pub fn list_worktrees(env: Vec<str>, dir: str) -> Vec<Record> needs { std.sys.Process } {
+    let out = run_git(env, ["-C", dir.clone(), "worktree", "list", "--porcelain"], "", LIST_TIMEOUT_NS)
+    if !out.ok { return [] }
+    parse_porcelain(out.stdout)
+}
+
+/// `.Modified` when `git status --porcelain` reports anything, `.Unknown` when it fails.
+pub fn dirty_state(env: Vec<str>, path: str) -> Dirty needs { std.sys.Process } {
+    let out = run_git(env, ["status", "--porcelain"], path, 0)
+    if !out.ok { return .Unknown }
+    if out.stdout.trim().len() == 0 { .Clean } else { .Modified }
+}

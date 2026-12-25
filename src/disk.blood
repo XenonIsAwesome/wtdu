@@ -1,0 +1,123 @@
+namespace wtdu
+
+/// What `lstat` says about one entry, as far as disk usage cares.
+@derive(Copy)
+pub struct Meta {
+    pub dir: bool
+    /// Allocated bytes: `st_blocks * 512` (on Windows Blood fills `st_blocks` from the NTFS
+    /// `AllocationSize`).
+    pub bytes: u64
+    pub nlink: u64
+    pub dev: u64
+    pub ino: u64
+    pub ino_hi: u64
+}
+
+pub struct Child {
+    /// Raw name bytes: names need not be UTF-8.
+    pub name: std.bytes.Bytes
+    pub meta: Meta
+}
+
+priv fn meta_of(st: std.sys.CStat) -> Meta {
+    let m = std.sys.stat_meta(st)
+    let blocks = std.sys.stat_blocks(st)
+    Meta {
+        dir: m.kind is .Dir
+        bytes: if blocks > 0 { blocks.to_u64() * 512 } else { 0u64 }
+        nlink: m.nlink
+        dev: m.dev
+        ino: m.inode
+        ino_hi: m.inode_hi
+    }
+}
+
+priv fn system_meta(path: [u8]) -> Option<Meta> needs { std.os.Libc } {
+    let cwd = std.os.DirFd.from_raw(std.os.AT_FDCWD)
+    let out: Option<Meta> = .None
+    try {
+        out = .Some(meta_of(cwd.fstatat_bytes(path, std.os.AT_SYMLINK_NOFOLLOW)?))
+    } catch {
+        std.os.Errno { code: _ } => { out = .None }
+    }
+    let _ = std.os.DirFd.into_raw(move cwd)
+    out
+}
+
+priv fn system_children(path: [u8]) -> Vec<Child> needs { std.os.Libc } {
+    let out: Vec<Child> = []
+    try {
+        let dir = std.os.DirFd.open_dir_bytes(path)?
+        defer std.os.DirFd.close_quiet(move dir)
+        let buf = std.bytes.Bytes.new()
+        let cursor = std.os.DirCursor.new()
+        while cursor.next(dir, mut buf, 65536)? is .Some(d) {
+            let leaf: [u8] = buf.view_of()[d.name_off..d.name_off + d.name_len]
+            try {
+                let st = dir.fstatat_bytes(leaf, std.os.AT_SYMLINK_NOFOLLOW)?
+                let name = std.bytes.Bytes.new()
+                name.push_bytes(leaf)
+                out.push(Child { name, meta: meta_of(st) })
+            } catch {
+                std.os.Errno { code: _ } => { continue }
+            }
+        }
+    } catch {
+        std.os.Errno { code: _ } => { return out }
+    }
+    out
+}
+
+@derive(std.Eq, std.Hash, Copy)
+priv struct LinkId {
+    dev: u64
+    ino: u64
+    ino_hi: u64
+}
+
+/// Allocated bytes under `root`, like `du`: symlinks and junctions count as themselves, hard links
+/// once, and directories listed in `skip` (other worktrees) are left out entirely.
+pub fn disk_usage(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> u64 needs { std.os.Libc } {
+    let top = std.bytes.of_str(root)
+    let total: u64 = 0
+    if system_meta(top.view_of()) is .Some(m) { total = m.bytes } else { return 0 }
+    let seen: Set<LinkId> = []
+    let stack: Vec<std.bytes.Bytes> = []
+    let first = std.bytes.Bytes.new()
+    first.push_str(root)
+    stack.push(move first)
+    while (try stack.pop()).ok() is .Some(dir) {
+        if cancelled() { break }
+        for child in system_children(dir.view_of()) {
+            let path = std.bytes.Bytes.new()
+            path.push_bytes(dir.view_of())
+            if !path_ends_with(dir.view_of(), sep) { path.push_str(sep) }
+            path.push_bytes(child.name.view_of())
+            if child.meta.dir {
+                if is_skipped(skip, path.view_of()) { continue }
+                total += child.meta.bytes
+                stack.push(move path)
+            } else {
+                if child.meta.nlink > 1 {
+                    let id = LinkId { dev: child.meta.dev, ino: child.meta.ino, ino_hi: child.meta.ino_hi }
+                    if !seen.insert(id) { continue }
+                }
+                total += child.meta.bytes
+            }
+        }
+    }
+    total
+}
+
+priv fn path_ends_with(path: [u8], sep: str) -> bool {
+    path.len > 0 && path[path.len - 1] == sep.byte(0)
+}
+
+priv fn is_skipped(skip: Set<str>, path: [u8]) -> bool {
+    try {
+        let text = std.text.from_utf8_slice(path)?
+        skip.contains(text)
+    } catch {
+        std.Malformed { .. } => false
+    }
+}

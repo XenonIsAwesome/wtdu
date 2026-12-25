@@ -1,0 +1,60 @@
+namespace wtdu
+
+/// One record of `git worktree list --porcelain`.
+pub struct Record {
+    pub path: str
+    pub head: str = ""
+    pub branch: str = "(detached)"
+    pub bare: bool = false
+    pub locked: bool = false
+    pub prunable: bool = false
+    pub lock_reason: str = ""
+}
+
+/// Parses porcelain output. Records are separated by blank lines; unknown keys are ignored.
+pub fn parse_porcelain(out: str) -> Vec<Record> {
+    let records: Vec<Record> = []
+    let open = false
+    let rec = Record { path: "" }
+    for raw in out.split("\n") {
+        let line: str = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+        if line.len() == 0 {
+            if open { records.push(rec.clone()) }
+            open = false
+            continue
+        }
+        let key = ""
+        let val = ""
+        try {
+            let at = line.find(" ")?
+            key = line[0..at].clone()
+            val = line[at + 1..].clone()
+        } catch {
+            NotFound {} => { key = line.clone() }
+        }
+        if key == "worktree" {
+            rec = Record { path: val.clone() }
+            open = true
+        } else if open {
+            if key == "HEAD" {
+                let n = if val.len() < 8 { val.len() } else { 8u64 }
+                rec.head = val[0..n].clone()
+            } else if key == "branch" {
+                rec.branch = strip_heads(val)
+            } else if key == "bare" {
+                rec.bare = true
+            } else if key == "locked" {
+                rec.locked = true
+                rec.lock_reason = val.clone()
+            } else if key == "prunable" {
+                rec.prunable = true
+            }
+        }
+    }
+    if open { records.push(rec.clone()) }
+    records
+}
+
+priv fn strip_heads(name: str) -> str {
+    if name.starts_with("refs/heads/") { name[11..].clone() } else { name.clone() }
+}

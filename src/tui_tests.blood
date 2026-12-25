@@ -1,0 +1,242 @@
+namespace wtdu
+
+priv fn screen_of(mut app: App, cols: u16, rows: u16) -> str {
+    let ui: tui.TestApp<u8> = tui.TestApp.new<u8>(cols, rows)
+    let _ = ui.draw { mut v => draw(mut app, mut v) }
+    ui.text().clone()
+}
+
+priv fn selected_path(app: App) -> str {
+    let rows = app.rows()
+    app.board.wts[rows[app.selected(rows)]].path.clone()
+}
+
+priv fn key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Process } { let _ = app.press(code, 0u8) }
+
+test "tui: rows, flags, bars and the footer" {
+    let app = sample_app()
+    let text = screen_of(mut app, 100, 12)
+    assert text.contains("wtdu $VERSION") && text.contains("Press h for help")
+    assert text.contains("[##########]") && text.contains("~/a-wt/Feature  [feature-x]")
+    assert text.contains("Total disk usage: 20.6 KiB") && text.contains("Worktrees: 5") && text.contains("Repos: 2")
+}
+
+test "tui: navigation" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        assert selected_path(app) == "/h/a-wt/Feature"
+        app.type_keys("j")
+        assert selected_path(app) == "/h/b-wt/lock"
+        key(mut app, terminal.KEY_DOWN)
+        assert selected_path(app) == "/h/a"
+        app.type_keys("k")
+        assert selected_path(app) == "/h/b-wt/lock"
+        app.type_keys("G")
+        assert selected_path(app) == "/h/a-wt/gone"
+        app.type_keys("j")
+        assert selected_path(app) == "/h/a-wt/gone"
+        app.type_keys("g")
+        assert selected_path(app) == "/h/a-wt/Feature"
+        key(mut app, terminal.KEY_PAGE_DOWN)
+        assert selected_path(app) == "/h/a-wt/gone"
+        key(mut app, terminal.KEY_HOME)
+        assert selected_path(app) == "/h/a-wt/Feature"
+        assert app.press('q', 0u8) == .Quit
+        assert app.press('c', terminal.MOD_CTRL) == .Quit
+    }
+}
+
+test "tui: sort keys keep the selected worktree" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("j")
+        app.type_keys("o")
+        assert app.key == .Path && !app.desc && selected_path(app) == "/h/b-wt/lock"
+        app.type_keys("o")
+        assert app.desc && selected_path(app) == "/h/b-wt/lock"
+        app.type_keys("s")
+        assert app.key == .Size && app.desc && selected_path(app) == "/h/b-wt/lock"
+        app.type_keys("p")
+        assert app.key == .Repo && !app.desc && selected_path(app) == "/h/b-wt/lock"
+    }
+}
+
+test "tui: toggle filters, the filter prompt and clearing" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("B")
+        assert app.rows().len() == 4
+        app.type_keys("B!")
+        assert app.rows().len() == 1
+        app.type_keys("!L")
+        assert app.rows().len() == 1
+        app.type_keys("L*")
+        assert app.rows().len() == 4
+        app.type_keys("Ffa-wt")
+        assert app.screen == .FilterInput && screen_of(mut app, 80, 12).contains("a-wt_")
+        key(mut app, terminal.KEY_ENTER)
+        assert app.screen == .List && app.rows().len() == 2
+        assert screen_of(mut app, 100, 12).contains("path: a-wt")
+        app.type_keys("F")
+        assert app.rows().len() == 5 && app.message == "filters cleared"
+        app.type_keys("fzzz")
+        key(mut app, terminal.KEY_ESCAPE)
+        assert app.screen == .List && app.rows().len() == 5
+        app.type_keys("fx")
+        key(mut app, terminal.KEY_BACKSPACE)
+        key(mut app, terminal.KEY_BACKSPACE)
+        assert app.screen == .List
+    }
+}
+
+test "tui: search, next, previous and wrapping" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("n")
+        assert app.message == "No previous search pattern"
+        app.type_keys("/a-wt")
+        key(mut app, terminal.KEY_ENTER)
+        assert selected_path(app) == "/h/a-wt/gone"
+        app.type_keys("n")
+        assert selected_path(app) == "/h/a-wt/Feature" && app.message == "search hit BOTTOM, continuing at TOP"
+        app.type_keys("N")
+        assert selected_path(app) == "/h/a-wt/gone" && app.message == "search hit TOP, continuing at BOTTOM"
+        app.type_keys("/nothing")
+        key(mut app, terminal.KEY_ENTER)
+        assert app.message == "Pattern not found: nothing"
+    }
+}
+
+test "tui: marks show their count and size; main and bare cannot be marked" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("  ")
+        assert app.marks.len() == 2
+        assert screen_of(mut app, 100, 12).contains("Marked: 2 (15.6 KiB)")
+        app.type_keys(" ")
+        assert app.message == REFUSAL && app.marks.len() == 2
+        app.type_keys("u")
+        assert app.marks.len() == 0
+    }
+}
+
+test "tui: help popup explains M and ?, and any key closes it" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("h")
+        let text = screen_of(mut app, 100, 40)
+        assert text.contains("M modified or untracked files") && text.contains("?")
+        app.type_keys("x")
+        assert app.screen == .List
+    }
+}
+
+priv fn added(path: str) -> ScanEvent {
+    ScanEvent.Found {
+        scan: 1
+        worktree: Worktree {
+            path: path.clone(), repo: "/r", branch: "b", head: "1", main: false, bare: false,
+            locked: false, lock_reason: "", missing: false,
+        }
+    }
+}
+
+test "tui: live updates keep the selection; removal is blocked during a scan" {
+    provide { std.sys.Host, std.os.Libc } {
+        let board = Board {}
+        let app = app_of(board, [], "/h")
+        assert screen_of(mut app, 80, 10).contains("Scanning: 0 dirs")
+        app.board.apply(added("/r/one"))
+        app.board.apply(added("/r/two"))
+        assert screen_of(mut app, 80, 10).contains("...")
+        // Unmeasured rows are ordered by path, reversed like the sizes.
+        app.type_keys("j")
+        assert selected_path(app) == "/r/one"
+        app.type_keys("d")
+        assert app.screen == .List && app.message.starts_with("Still scanning")
+        app.board.apply(.Measuring { scan: 1, total: 2 })
+        app.board.apply(.Sized { scan: 1, path: "/r/one", size: 500 })
+        // It sorts to the top, and the selection goes with it.
+        assert selected_path(app) == "/r/one" && app.selected(app.rows()) == 0
+        app.type_keys("jd")
+        assert app.screen == .List && app.message.starts_with("Still scanning")
+        app.type_keys("kd")
+        assert app.screen == .ConfirmRemove
+        app.type_keys("n")
+        assert app.press('r', 0u8) == .Rescan && app.board.scan == 2 && app.board.wts.len() == 0
+        app.board.apply(added("/r/stale"))
+        assert app.board.wts.len() == 0
+    }
+}
+
+test "tui: a long removal list scrolls and keeps the count and prompt on screen" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.screen = .ConfirmRemove
+        app.lines = ["Remove 30 worktree(s)?"]
+        for i in 0u64..30u64 { app.lines.push("~/wt$i") }
+        app.lines.push("(2 marked row(s) hidden by filters are left alone)")
+        app.lines.push("(git worktree remove)")
+        app.box_layout(1, 2)
+        let text = screen_of(mut app, 80, 24)
+        assert text.contains("Remove 30 worktree(s)?") && text.contains("hidden by filters")
+        assert text.contains("y = yes") && text.contains("up/down to scroll")
+        assert text.contains("~/wt0") && !text.contains("~/wt29")
+        for _ in 0u64..40u64 { key(mut app, terminal.KEY_DOWN) }
+        assert app.screen == .ConfirmRemove
+        let end = screen_of(mut app, 80, 24)
+        assert end.contains("~/wt29") && end.contains("Remove 30 worktree(s)?") && end.contains("y = yes")
+    }
+}
+
+test "tui: help reaches its last line on an 80x24 screen" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.type_keys("h")
+        assert screen_of(mut app, 80, 24).contains("up/down to scroll")
+        for _ in 0u64..40u64 { key(mut app, terminal.KEY_DOWN) }
+        assert screen_of(mut app, 80, 24).contains("M modified or untracked files")
+        app.type_keys("x")
+        assert app.screen == .List
+    }
+}
+
+test "tui: long lines wrap instead of being cut" {
+    assert wrap("git: fatal: '/a/b' contains files", 12) == ["git: fatal:", "'/a/b'", "contains", "files"]
+    assert wrap("abcdefgh", 3) == ["abc", "def", "gh"]
+    assert wrap("", 5) == [" "]
+}
+
+test "tui: reverse rows are padded to the full width" {
+    assert pad("ab", 4) == "ab  "
+    assert pad("abcd", 2) == "abcd"
+}
+
+test "tui: pasting fills a prompt and does nothing elsewhere" {
+    provide { std.sys.Host, std.os.Libc } {
+        let app = sample_app()
+        app.paste("dyq\n")
+        assert app.screen == .List && app.marks.len() == 0 && app.rows().len() == 5
+        app.type_keys("f")
+        app.paste("a-\u{1b}wt")
+        assert app.screen == .FilterInput && app.input == "a-wt"
+        app.paste("\nignored")
+        assert app.screen == .List && app.rows().len() == 2
+    }
+}
+
+test "tui: only a plain y confirms a removal" {
+    provide { std.sys.Host, std.os.Libc } {
+        for mods in [terminal.MOD_CTRL, terminal.MOD_ALT] {
+            let app = sample_app()
+            app.type_keys("jd")
+            assert app.screen == .ConfirmRemove
+            let _ = app.press('y', mods)
+            assert app.screen == .List
+            app.type_keys("d")
+            app.screen = .ConfirmForce
+            let _ = app.press('y', mods)
+            assert app.removal.skipped == 1
+        }
+    }
+}

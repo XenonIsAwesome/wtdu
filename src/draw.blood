@@ -1,0 +1,243 @@
+namespace wtdu
+
+/// The Blood language's red, `#dc1f3a`.
+priv fn blood() -> tui.Color { tui.Color.hex(0xdc1f3a) }
+
+/// White, the text on a red bar. Bars are drawn reversed, with these two swapped, so that they
+/// stay visible as plain reverse video when colour is off (`NO_COLOR`).
+priv fn white() -> tui.Color { tui.Color.hex(0xffffff) }
+
+pub fn dirty_mark(w: Worktree) -> str {
+    if w.missing || w.bare { return " " }
+    match w.dirty {
+        .Unknown => "?"
+        .Clean => " "
+        .Modified => "M"
+    }
+}
+
+/// `<size> [<bar>] <flag> <dirty> <path>  [<branch>]`; `+` after the size marks a marked row.
+pub fn row_line(a: App, at: u64, largest: u64) -> str {
+    let size: str = "    ...    "
+    let bar = "          "
+    if a.board.wts[at].measured {
+        size = fmt_size(a.board.wts[at].size)
+        bar = size_bar(a.board.wts[at].size, largest)
+    }
+    let gap: str = if a.marks.contains(a.board.wts[at].path) { "+" } else { " " }
+    let flag = flag_of(a.board.wts[at])
+    let dirty = dirty_mark(a.board.wts[at])
+    let path = short_path(a.board.wts[at].path, a.home, a.sep)
+    "$size$gap[$bar] $flag $dirty $path  [${a.board.wts[at].branch}]"
+}
+
+/// Terminal cells `s` takes (East Asian wide characters take two).
+priv fn cells(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() {
+        let ch: std.text.Char = c
+        n += std.text.char_width(ch)
+    }
+    n
+}
+
+/// `s` padded with spaces to `width` cells, so reverse video covers the whole row.
+pub fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    for _ in cells(s)..width { out.push(" ") }
+    out
+}
+
+/// Breaks `s` into pieces of at most `width` cells, at spaces where it can.
+pub fn wrap(s: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = s.clone()
+    while cells(rest) > width {
+        let used: u64 = 0
+        let end: u64 = 0
+        let space: u64 = 0
+        for i in 0..rest.len() {
+            if !rest.is_char_boundary(i) { continue }
+            let next = i + 1
+            while next < rest.len() && !rest.is_char_boundary(next) { next += 1 }
+            let w = cells(rest[i..next].clone())
+            if used + w > width { break }
+            used += w
+            end = next
+            if rest.byte(i) == ' ' { space = i }
+        }
+        if end == 0 { break }
+        if end < rest.len() && rest.byte(end) == ' ' { space = end }
+        let cut: u64 = if space > 0 { space } else { end }
+        out.push(rest[0..cut].clone())
+        let from: u64 = if space > 0 { cut + 1 } else { cut }
+        rest = rest[from..].clone()
+    }
+    out.push(if rest.len() == 0 { " " } else { rest.clone() })
+    out
+}
+
+pub fn rule_line(a: App, width: u64) -> str {
+    let out = "--- ${a.roots_label} "
+    for label in a.filters.labels() { out.push("[$label] ") }
+    let n = cells(out)
+    for _ in n..width { out.push("-") }
+    out
+}
+
+pub fn progress_text(b: Board) -> str {
+    match b.phase {
+        .Walking => "Scanning: ${b.dirs} dirs, ${b.found} repos found"
+        .Querying => "Querying git: ${b.done}/${b.total}"
+        .Measuring => "Measuring: ${b.done}/${b.total}"
+        .Finished => ""
+    }
+}
+
+pub fn footer_line(a: App, rows: Vec<u64>) -> str {
+    if a.message.len() > 0 { return " ${a.message}" }
+    let total = total_bytes(a.board.wts, rows)
+    let hidden = a.board.wts.len() - rows.len()
+    let note: str = if hidden > 0 { " ($hidden hidden)" } else { "" }
+    let out = " "
+    let progress = progress_text(a.board)
+    if progress.len() > 0 { out.push("$progress  ") }
+    let (marked, marked_size) = a.marked()
+    if marked > 0 { out.push("Marked: $marked (${fmt_size_trimmed(marked_size)})  ") }
+    out.push("Total disk usage: ${fmt_size_trimmed(total)}  Worktrees: ${rows.len()}$note  Repos: ${repo_count(a.board.wts, rows)}")
+    out
+}
+
+/// Draws one frame of the whole screen.
+pub fn draw<Msg>(mut a: App, mut v: tui.View<Msg>) {
+    let width = v.width().to_u64()
+    let height = v.height().to_u64()
+    let page = if height > 3 { height - 3 } else { 1u64 }
+    a.scroll_to(page)
+    let rows = a.rows()
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        v.text_untrusted(pad("wtdu $VERSION ~ Press h for help", width), .{ reverse: true, foreground: blood(), background: white(), width: .Fill })
+        v.text_untrusted(rule_line(a, width), .{ foreground: blood(), width: .Fill })
+        draw_list(a, rows, page, width, mut v)
+        draw_footer(a, rows, width, mut v)
+    }
+    draw_box(mut a, width, height, mut v)
+}
+
+priv fn draw_list<Msg>(a: App, rows: Vec<u64>, page: u64, width: u64, mut v: tui.View<Msg>) {
+    v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
+        if rows.len() == 0 {
+            if a.board.wts.len() > 0 {
+                v.text("")
+                v.text("  No worktrees match the filters (press F to clear them).")
+            } else if a.board.phase == .Finished {
+                v.text("")
+                v.text("  No git worktrees found.")
+            }
+        } else {
+            let largest: u64 = 1
+            for i in rows {
+                if a.board.wts[i].size > largest { largest = a.board.wts[i].size }
+            }
+            let sel = a.selected(rows)
+            for at in a.top..rows.len() {
+                if at >= a.top + page { break }
+                let w = rows[at]
+                let chosen = at == sel
+                let hit = !chosen && found_by_search(a, w)
+                let marked = a.marks.contains(a.board.wts[w].path)
+                let color: tui.Color = if chosen {
+                    blood()
+                } else if marked {
+                    tui.Color.palette(3)
+                } else {
+                    tui.Color.default()
+                }
+                let back: tui.Color = if chosen { white() } else { tui.Color.default() }
+                let line = row_line(a, w, largest)
+                v.text_untrusted(if chosen { pad(line, width) } else { line }, .{ reverse: chosen, bold: hit || marked, foreground: color, background: back, width: .Fill })
+            }
+        }
+    }
+}
+
+priv fn found_by_search(a: App, at: u64) -> bool {
+    match a.search {
+        .None => false
+        .Some(p) => matches(a.board.wts[at], p, a.home, a.sep)
+    }
+}
+
+priv fn draw_footer<Msg>(a: App, rows: Vec<u64>, width: u64, mut v: tui.View<Msg>) {
+    let label: str = match a.screen {
+        .SearchForward => "/"
+        .SearchBackward => "?"
+        .FilterInput => "filter: "
+        _ => ""
+    }
+    if label.len() == 0 {
+        v.text_untrusted(pad(footer_line(a, rows), width), .{ reverse: true, foreground: blood(), background: white(), width: .Fill })
+        return
+    }
+    // Show the end of a long line, keeping one cell for the cursor.
+    let text = "$label${a.input}"
+    while text.len() > 0 && cells(text) >= width { text = drop_first(text) }
+    v.text_untrusted("${text}_", .{ foreground: blood(), width: .Fill })
+}
+
+priv fn drop_first(s: str) -> str {
+    let at: u64 = 1
+    while at < s.len() && !s.is_char_boundary(at) { at += 1 }
+    s[at..].clone()
+}
+
+/// The lines a box shows on a screen of this size, and whether part of it had to be left out.
+pub fn box_lines(mut a: App, width: u64, height: u64) -> Vec<str> {
+    let inner: u64 = if width > 6 { width - 4 } else { 2u64 }
+    let n = a.lines.len()
+    let head: Vec<str> = []
+    let body: Vec<str> = []
+    let tail: Vec<str> = []
+    for i in 0..n {
+        for piece in wrap(a.lines[i], inner) {
+            if i < a.first {
+                head.push(piece.clone())
+            } else if i + a.pin >= n {
+                tail.push(piece.clone())
+            } else {
+                body.push(piece.clone())
+            }
+        }
+    }
+    if a.screen == .ConfirmRemove || a.screen == .ConfirmForce {
+        tail.push(" ")
+        tail.push("y = yes, any other key = no")
+    }
+    // Two borders and the title.
+    let room: u64 = if height > 3 { height - 3 } else { 1u64 }
+    let out = head.clone()
+    a.overflow = head.len() + body.len() + tail.len() > room
+    if !a.overflow {
+        for line in body { out.push(line.clone()) }
+    } else {
+        let fixed = head.len() + tail.len() + 1
+        let window: u64 = if room > fixed { room - fixed } else { 1u64 }
+        let last: u64 = if body.len() > window { body.len() - window } else { 0u64 }
+        if a.scroll > last { a.scroll = last }
+        let end: u64 = if a.scroll + window < body.len() { a.scroll + window } else { body.len() }
+        for i in a.scroll..end { out.push(body[i].clone()) }
+        out.push("-- ${a.scroll + 1}-$end of ${body.len()}, up/down to scroll --")
+    }
+    for line in tail { out.push(line.clone()) }
+    out
+}
+
+priv fn draw_box<Msg>(mut a: App, width: u64, height: u64, mut v: tui.View<Msg>) {
+    let ask = a.screen == .ConfirmRemove || a.screen == .ConfirmForce
+    if !(a.screen == .Popup || a.screen == .RemoveError || ask) { return }
+    let lines = box_lines(mut a, width, height)
+    v.overlay("popup", tui.Overlay { border: .Single, border_color: blood(), padding: .x(1), backdrop: false }) { mut v =>
+        v.text_untrusted(" ${a.title} ", .{ bold: true, foreground: blood() })
+        for line in lines { v.text_untrusted(line.clone()) }
+    }
+}

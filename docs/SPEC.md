@@ -54,7 +54,8 @@ listed here.
   root is made absolute.
 - **CLI-2** Flags: `-o`/`--text`, `-e`/`--exclude NAME` (repeatable), `--no-default-excludes`,
   `-f`/`--filter REGEX` (repeatable), `--no-bare`, `--missing`, `--locked`, `--linked`,
-  `-h`/`--help`, plus new `--json` and `--version` (prints `wtdu X.Y.Z`).
+  `-h`/`--help`, plus new `--bench`, `-j`/`--jobs` (LIVE-7), `--json` and `--version` (prints `wtdu X.Y.Z`,
+  then the Blood compiler version, the OS and the CPU architecture, one per line).
 - **CLI-3** A root that is not a directory prints `wtdu: not a directory: <path>` to stderr and exits 1.
   Usage errors exit 2. Ctrl-C in non-interactive mode exits 130.
 - **CLI-4** Non-interactive text mode is used with `-o` or when stdout is not a terminal.
@@ -122,6 +123,10 @@ active filter labels in brackets (`no bare`, `missing only`, `locked only`, `lin
 `path: <pattern>`); the list; a reverse-video footer with total size, worktree count, hidden count
 and repo count, replaced by status messages when there are any.
 
+Colour: the Blood language's red, `#dc1f3a`. The title, footer and selected row are white on red; the
+rule, filter and search prompts and popup borders and titles are red. With `NO_COLOR` set, the bars
+are plain reverse video.
+
 Row: `<size> [<10-char # bar relative to the largest>] <flag> <path>  [<branch>]`. The selected row
 is reverse video; rows matching the current search are bold.
 
@@ -178,8 +183,13 @@ Empty states: `No worktrees match the filters (press F to clear them).` and `No 
 ### 6.1 Live results
 
 - **LIVE-1** The list view appears immediately. There is no separate loading screen.
-- **LIVE-2** Rows appear as git queries return. The footer shows the phase and progress
+- **LIVE-2** Git queries run while discovery is still walking, and rows appear as they return. The footer shows the phase and progress
   (directories and repos found while scanning; done/total while measuring).
+- **LIVE-7** Discovery reads directories on several threads. It first reads 256 directories on
+  one; if at least two are then still waiting, it runs as many threads as are waiting, up to four
+  per CPU and 16 in all. `-j N` / `--jobs N` (1 to 32) sets the number instead. `--bench` scans as
+  the interactive browser does and prints the machine, the number of threads, the counts and the
+  timings instead of showing it (`--json` for one JSON object).
 - **LIVE-3** Measuring starts only after discovery has finished, so nested worktrees are excluded
   correctly. Unmeasured rows show `...` instead of a size and have no bar. Rows re-sort as sizes
   arrive; unmeasured rows sort last under size sort.
@@ -281,26 +291,29 @@ deviation and the minimum glibc version in the README and the PR.
 
 ## 9. CI and releases
 
-- **CI-1** `build.yml`, a reusable workflow, builds and packages all five targets. Both workflows
-  below call it, so a PR produces the same archives a release would.
+- **CI-1** `build.yml`, a reusable workflow, builds, packages and smoke-tests all five targets.
+  `ci.yml` calls it for pull requests only.
 - **CI-2** `ci.yml` runs on pull requests and pushes to `main`: `blood check`, `blood lint`,
-  `blood test` on each target's native runner, the parity tests, and `build.yml`. Windows aarch64 is
-  `continue-on-error`. Cross-compile it on an x86-64 Windows runner (with the MSVC ARM64 tools) and
-  test it on a Windows ARM runner.
+  `blood test` on each target's native runner and the parity tests; on pull requests also
+  `build.yml`. Windows aarch64 is `continue-on-error`. Cross-compile it on an x86-64 Windows runner
+  (with the MSVC ARM64 tools) and test it on a Windows ARM runner.
 - **CI-3** Install the pinned compiler with Blood's `tools/install/install.sh --version 0.0.23`, or
   `install.ps1 -Version 0.0.23` on Windows. Blood's `setup-blood` action at this version covers only
   macOS arm64 and Linux x86-64. Blood has no Windows ARM64 compiler release.
 - **CI-4** Confirm current GitHub-hosted runner labels before writing the matrix. Pin third-party
   actions to commit SHAs. Give workflows the least permissions they need.
-- **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run that builds and
-  uploads workflow artifacts without publishing.
-- **REL-2** Fail if the tag does not match the version the program reports.
+- **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run without
+  publishing. It neither builds nor smoke-tests: it takes the archives of the successful pull
+  request run for the same source, and fails if the tagged files differ from what that run built.
+- **REL-2** Fail if the tag does not match the version the program reports. A tag `v<version>-<text>`
+  matches too, and publishes a pre-release for testing.
 - **REL-3** Assets: `wtdu-<version>-<suffix>.tar.gz` (`.zip` on Windows), each holding the binary,
   `README.md` and `LICENSE`, plus `SHA256SUMS.txt`.
-- **REL-4** Smoke-test each archive on its platform before publishing. Verify the Linux binaries are
-  statically linked (unless the musl fallback applies).
+- **REL-4** Each published archive was smoke-tested on its platform by the pull request run, which
+  also verifies the Linux binaries are statically linked (unless the musl fallback applies).
 - **REL-5** The publish job succeeds without the Windows aarch64 artifact and fails if any of the
-  other four is missing. It publishes the release immediately, with generated notes.
+  other four is missing. It publishes the release immediately, with notes giving the install commands for Linux,
+  macOS and Windows, followed by generated notes.
 - **REL-6** Do not push any tag. The user pushes `v0.1.0`.
 
 ## 10. Documentation

@@ -1,0 +1,224 @@
+namespace wtdu
+
+/// What a scan reports while it runs. `scan` numbers the run so a restart can ignore stale events.
+pub enum ScanEvent {
+    Walking { scan: u64, dirs: u64, found: u64 }
+    Querying { scan: u64, done: u64, total: u64 }
+    Found { scan: u64, worktree: Worktree }
+    Measuring { scan: u64, total: u64 }
+    Sized { scan: u64, path: str, size: u64 }
+    Checked { scan: u64, path: str, dirty: Dirty }
+    Finished { scan: u64 }
+}
+
+pub struct ScanRequest {
+    pub scan: u64
+    pub roots: Vec<str>
+    pub excludes: Set<str>
+    pub env: Vec<str>
+    /// Whether to run `git status` in each worktree (the TUI and `--json` show it).
+    pub dirty: bool
+    /// Directory walkers to run; 0 picks by the machine and the size of the search.
+    pub jobs: u64 = 0
+}
+
+/// How long a scan took, for `--bench`. Times are nanoseconds since the scan started, except
+/// `measure_ns`, which is how long sizes and `git status` took.
+pub struct ScanStats {
+    pub cpus: u64 = 0
+    pub jobs: u64 = 0
+    pub dirs: u64 = 0
+    pub repos: u64 = 0
+    pub first_ns: u64 = 0
+    pub walk_ns: u64 = 0
+    pub query_ns: u64 = 0
+    pub measure_ns: u64 = 0
+    pub total_ns: u64 = 0
+}
+
+pub const WORKERS: u64 = 8
+
+/// Sends one event and wakes the UI, when there is one.
+pub fn publish(events: std.sync.Channel<ScanEvent>, waker: Option<terminal.Waker>, move ev: ScanEvent) needs { terminal.TermWakeSys } {
+    match move events.try_send(move ev) {
+        .Ok(_) => {}
+        .Err(_) => {}
+    }
+    if waker is .Some(w) { let _ = w.wake() }
+}
+
+/// Turns porcelain records into worktrees, normalising paths and dropping ones already `seen`.
+pub fn worktrees_of(records: Vec<Record>, mut seen: Set<str>, windows: bool) -> Vec<Worktree> needs { std.sys.Fs } {
+    let out: Vec<Worktree> = []
+    if records.len() == 0 { return out }
+    let repo = native_path(records[0].path, windows)
+    for r in records {
+        let path = native_path(r.path, windows)
+        if !seen.insert(path.clone()) { continue }
+        out.push(Worktree {
+            path: path.clone()
+            repo: repo.clone()
+            branch: r.branch.clone()
+            head: r.head.clone()
+            main: path == repo
+            bare: r.bare
+            locked: r.locked
+            lock_reason: r.lock_reason.clone()
+            missing: r.prunable || !is_dir(path)
+        })
+    }
+    out
+}
+
+/// Scans, lists and measures, reporting as it goes. Returns early once `live` moves past this scan.
+pub fn run_scan(
+    req: ScanRequest,
+    live: std.sync.Atomic<u64>,
+    events: std.sync.Channel<ScanEvent>,
+    waker: Option<terminal.Waker>,
+) -> ScanStats needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys } {
+    let scan = req.scan
+    let sep = path_sep()
+    let timer = std.time.Timer.start()
+    let stats = ScanStats { cpus: std.os.cpu_count() }
+
+    let wts = discover_all(req, sep, timer, mut stats, live, events, waker)
+    stats.query_ns = timer.elapsed_ns()
+    if superseded(live, scan) { return stats }
+    measure_all(req, wts, live, events, waker)
+    stats.total_ns = timer.elapsed_ns()
+    stats.measure_ns = stats.total_ns - stats.query_ns
+    if superseded(live, scan) { return stats }
+    publish(events, waker, .Finished { scan })
+    stats
+}
+
+pub fn superseded(live: std.sync.Atomic<u64>, scan: u64) -> bool {
+    live.load(std.sync.Ordering.Acquire) != scan
+}
+
+/// Walks the roots and asks git about each repository as it is found, so worktrees show up while
+/// the walk is still going. The walkers run beside `WORKERS` that query git.
+priv fn discover_all(
+    req: ScanRequest,
+    sep: str,
+    timer: std.time.Timer,
+    mut stats: ScanStats,
+    live: std.sync.Atomic<u64>,
+    events: std.sync.Channel<ScanEvent>,
+    waker: Option<terminal.Waker>,
+) -> Vec<Worktree> needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks, terminal.TermWakeSys } {
+    let scan = req.scan
+    let walk = Walk {
+        work: std.sync.Channel.new(0)
+        candidates: std.sync.Channel.new(0)
+        pending: std.sync.Atomic.new(0)
+        idle: std.sync.Atomic.new(0)
+        dirs: std.sync.Atomic.new(0)
+        found: std.sync.Atomic.new(0)
+    }
+    let jobs = probe(req, sep, walk, stats.cpus)
+    let exited: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let walked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let walk_ns: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let first_ns: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let done: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let seen: std.sync.Mutex<Set<str>> = std.sync.Mutex.new([])
+    let found = std.tasks.run_workers(jobs + WORKERS) { index =>
+        let mine: Vec<Worktree> = []
+        if index < jobs {
+            walker(req, sep, walk, live, events, waker)
+            // The last walker out ends the walk.
+            if exited.fetch_add(1, std.sync.Ordering.AcqRel) + 1 == jobs {
+                walk_ns.store(timer.elapsed_ns(), std.sync.Ordering.Release)
+                walk_report(walk, scan, events, waker)
+                walked.store(true, std.sync.Ordering.Release)
+                publish(events, waker, .Querying {
+                    scan
+                    done: done.load(std.sync.Ordering.Acquire)
+                    total: walk.found.load(std.sync.Ordering.Acquire)
+                })
+                std.sync.Channel.close(walk.candidates)
+            }
+        } else {
+            loop {
+                try {
+                    let dir = walk.candidates.recv()?
+                    if superseded(live, scan) { break }
+                    let records = list_worktrees(req.env, dir)
+                    let fresh = seen.with { mut s => worktrees_of(records, mut s, is_windows()) }
+                    for w in fresh {
+                        let (_, _) = first_ns.compare_exchange(0, timer.elapsed_ns(), std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)
+                        publish(events, waker, .Found { scan, worktree: w.clone() })
+                        mine.push(w.clone())
+                    }
+                    let now = done.fetch_add(1, std.sync.Ordering.AcqRel) + 1
+                    // Until the walk ends, the footer counts directories instead.
+                    if walked.load(std.sync.Ordering.Acquire) {
+                        publish(events, waker, .Querying { scan, done: now, total: walk.found.load(std.sync.Ordering.Acquire) })
+                    }
+                } catch {
+                    std.sync.ChannelClosed { .. } => { break }
+                }
+            }
+        }
+        mine
+    }
+    stats.jobs = jobs
+    stats.dirs = walk.dirs.load(std.sync.Ordering.Acquire)
+    stats.repos = walk.found.load(std.sync.Ordering.Acquire)
+    stats.walk_ns = walk_ns.load(std.sync.Ordering.Acquire)
+    stats.first_ns = first_ns.load(std.sync.Ordering.Acquire)
+    while walk.work.try_recv() is .Ok(_) {}
+    while walk.candidates.try_recv() is .Ok(_) {}
+    let Walk { work, candidates, .. } = move walk
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move candidates)
+    let _ = std.sync.Mutex.into_inner(move seen)
+    let wts: Vec<Worktree> = []
+    for batch in found {
+        for w in batch { wts.push(w.clone()) }
+    }
+    wts
+}
+
+/// Measures every worktree and then, when asked, runs `git status` in it.
+priv fn measure_all(
+    req: ScanRequest,
+    wts: Vec<Worktree>,
+    live: std.sync.Atomic<u64>,
+    events: std.sync.Channel<ScanEvent>,
+    waker: Option<terminal.Waker>,
+) needs { std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys } {
+    let scan = req.scan
+    let count = wts.len()
+    publish(events, waker, .Measuring { scan, total: count })
+    let paths: Set<str> = []
+    for w in wts { paths.insert(w.path.clone()) }
+    // Sizes first, then `git status`, so the list fills in usefully.
+    let jobs = if req.dirty { count * 2 } else { count }
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let sep = path_sep()
+    let _ = std.tasks.run_workers(WORKERS) { _ =>
+        loop {
+            let i = next.fetch_add(1, std.sync.Ordering.AcqRel)
+            if i >= jobs || superseded(live, scan) { break }
+            if i < count {
+                let path = wts[i].path.clone()
+                let size: u64 = 0
+                if !wts[i].missing {
+                    let skip = paths.clone()
+                    let _ = skip.remove(path)
+                    size = disk_usage(path, skip, sep, { => superseded(live, scan) })
+                }
+                publish(events, waker, .Sized { scan, path, size })
+            } else {
+                let w = wts[i - count].clone()
+                if !w.missing && !w.bare {
+                    let dirty = dirty_state(req.env, w.path)
+                    publish(events, waker, .Checked { scan, path: w.path.clone(), dirty })
+                }
+            }
+        }
+    }
+}

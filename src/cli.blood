@@ -1,0 +1,190 @@
+namespace wtdu
+
+pub struct Options {
+    pub dirs: Vec<str> = []
+    pub text: bool = false
+    pub json: bool = false
+    pub help: bool = false
+    pub version: bool = false
+    pub bench: bool = false
+    pub jobs: u64 = 0
+    pub excludes: Vec<str> = []
+    pub no_default_excludes: bool = false
+    pub filters: Filters = Filters {}
+}
+
+pub struct UsageError {
+    pub message: str
+}
+
+pub fn usage_line() -> str {
+    "usage: wtdu [-h] [--version] [-o] [--json] [--bench] [-j N] [-e NAME] [--no-default-excludes] [-f REGEX] [--no-bare] [--missing] [--locked] [--linked] [dirs ...]"
+}
+
+pub fn help_text() -> str {
+    let lines: Vec<str> = [
+        usage_line(),
+        "",
+        "ncdu-like browser for the git worktrees of all repos under a directory.",
+        "",
+        "positional arguments:",
+        "  dirs                  directories to scan (default: .)",
+        "",
+        "options:",
+        "  -h, --help            show this help message and exit",
+        "  --version             print the version, compiler, OS and CPU, and exit",
+        "  -o, --text            print a plain text list instead of the interactive UI",
+        "  --json                print one JSON object instead of the interactive UI",
+        "  --bench               scan, then print timings instead of the list (--json for JSON)",
+        "  -j N, --jobs N        directory scanning threads, up to 32 (default: chosen by the CPUs",
+        "                        and the size of the search)",
+        "  -e NAME, --exclude NAME",
+        "                        additional directory name to skip while scanning (repeatable)",
+        "  --no-default-excludes",
+        "                        also descend into node_modules, .cache, .venv, ...",
+        "",
+        "filters (also toggleable in the UI):",
+        "  -f REGEX, --filter REGEX",
+        "                        only show worktrees whose path/branch matches (repeatable, all must",
+        "                        match; prefix with ! to negate; smartcase)",
+        "  --no-bare             hide bare repositories",
+        "  --missing             only worktrees whose directory is missing",
+        "  --locked              only locked worktrees",
+        "  --linked              hide main checkouts (only linked worktrees)",
+        "",
+    ]
+    std.text.join(lines, "\n")
+}
+
+priv fn long_names() -> Vec<str> {
+    [
+        "--help", "--version", "--text", "--json", "--exclude", "--no-default-excludes",
+        "--filter", "--no-bare", "--missing", "--locked", "--linked", "--bench", "--jobs",
+    ]
+}
+
+/// An option name, expanding a unique abbreviation as argparse does.
+priv fn long_option(name: str) -> str fails { UsageError } {
+    let hits: Vec<str> = []
+    for n in long_names() {
+        if n == name { return n.clone() }
+        if n.starts_with(name) { hits.push(n.clone()) }
+    }
+    if hits.len() == 1 { return hits[0].clone() }
+    if hits.len() > 1 { fail UsageError { message: "ambiguous option: $name could match ${std.text.join(hits, ", ")}" } }
+    fail UsageError { message: "unrecognized arguments: $name" }
+}
+
+priv fn takes_value(name: str) -> bool { name == "--exclude" || name == "--filter" || name == "--jobs" }
+
+/// A whole number of 1 or more, for `--jobs`.
+priv fn job_count(value: str) -> u64 fails { UsageError } {
+    let n: u64 = 0
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < '0' || c > '9' || n > 100_000 {
+            n = 0
+            break
+        }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    if n == 0 { fail UsageError { message: "argument --jobs: expected a number of 1 or more, got '$value'" } }
+    n
+}
+
+priv fn set_flag(mut o: Options, name: str, value: str) fails { UsageError } {
+    if name == "--help" { o.help = true }
+    else if name == "--version" { o.version = true }
+    else if name == "--text" { o.text = true }
+    else if name == "--json" { o.json = true }
+    else if name == "--bench" { o.bench = true }
+    else if name == "--jobs" { o.jobs = job_count(value)? }
+    else if name == "--exclude" { o.excludes.push(value.clone()) }
+    else if name == "--no-default-excludes" { o.no_default_excludes = true }
+    else if name == "--filter" { o.filters.add_pattern(value) }
+    else if name == "--no-bare" { o.filters.no_bare = true }
+    else if name == "--missing" { o.filters.missing = true }
+    else if name == "--locked" { o.filters.locked = true }
+    else if name == "--linked" { o.filters.linked = true }
+}
+
+priv fn value_after(args: Vec<str>, at: u64, name: str) -> str fails { UsageError } {
+    if at + 1 >= args.len() || (args[at + 1].starts_with("-") && args[at + 1].len() > 1) {
+        fail UsageError { message: "argument $name: expected one argument" }
+    }
+    args[at + 1].clone()
+}
+
+pub fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
+    let o = Options {}
+    let only_dirs = false
+    let skip = false
+    for i in 0..args.len() {
+        if skip {
+            skip = false
+            continue
+        }
+        let a = args[i].clone()
+        if only_dirs || !a.starts_with("-") || a == "-" {
+            o.dirs.push(a.clone())
+        } else if a == "--" {
+            only_dirs = true
+        } else if a.starts_with("--") {
+            let name = a.clone()
+            let inline: Option<str> = .None
+            let eq: Option<u64> = try { .Some(a.find("=")?) } catch { NotFound {} => .None }
+            if eq is .Some(at) {
+                name = a[0..at].clone()
+                inline = .Some(a[at + 1..].clone())
+            }
+            let full = long_option(name)?
+            if takes_value(full) {
+                match inline {
+                    .Some(v) => { set_flag(mut o, full, v)? }
+                    .None => {
+                        set_flag(mut o, full, value_after(args, i, full)?)?
+                        skip = true
+                    }
+                }
+            } else {
+                if inline is .Some(v) { fail UsageError { message: "argument $full: ignored explicit argument '$v'" } }
+                set_flag(mut o, full, "")?
+            }
+        } else {
+            // A cluster of short options; a value option takes the rest of the word.
+            let at: u64 = 1
+            while at < a.len() {
+                let c = a.byte(at)
+                at += 1
+                if c == 'h' { o.help = true }
+                else if c == 'o' { o.text = true }
+                else if c == 'e' || c == 'f' || c == 'j' {
+                    let name: str = if c == 'e' { "--exclude" } else if c == 'f' { "--filter" } else { "--jobs" }
+                    if at < a.len() {
+                        let rest: str = if a.byte(at) == '=' { a[at + 1..].clone() } else { a[at..].clone() }
+                        set_flag(mut o, name, rest)?
+                    } else {
+                        set_flag(mut o, name, value_after(args, i, name)?)?
+                        skip = true
+                    }
+                    break
+                } else {
+                    fail UsageError { message: "unrecognized arguments: $a" }
+                }
+            }
+        }
+    }
+    if o.dirs.len() == 0 { o.dirs.push(".") }
+    o
+}
+
+/// `~` and `~/...` in an argument expand to the home directory.
+pub fn expand_home(arg: str, home: str) -> str {
+    if home.len() == 0 { return arg.clone() }
+    if arg == "~" { return home.clone() }
+    if arg.starts_with("~/") || arg.starts_with("~\\") {
+        let rest: view str = arg[1..]
+        return "$home$rest"
+    }
+    arg.clone()
+}

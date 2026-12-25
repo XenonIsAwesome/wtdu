@@ -1,0 +1,54 @@
+namespace wtdu
+
+@derive(std.Eq, Copy)
+pub enum SortKey {
+    Size
+    Path
+    Repo
+}
+
+/// Byte-wise string order, which for UTF-8 is also code point order (Python's).
+pub fn cmp_str(a: str, b: str) -> Ordering {
+    let n = if a.len() < b.len() { a.len() } else { b.len() }
+    for i in 0..n {
+        let x = a.byte(i)
+        let y = b.byte(i)
+        if x < y { return .Less }
+        if x > y { return .Greater }
+    }
+    a.len().cmp(b.len())
+}
+
+priv fn cmp_rank(a: Worktree, b: Worktree, key: SortKey) -> Ordering {
+    match key {
+        .Size => {
+            let by_size = a.size.cmp(b.size)
+            if by_size != .Equal { return by_size }
+            cmp_str(a.path, b.path)
+        }
+        .Path => cmp_str(lower(a.path), lower(b.path))
+        .Repo => {
+            let by_repo = cmp_str(lower(a.repo), lower(b.repo))
+            if by_repo != .Equal { return by_repo }
+            let am = if a.main { 0u64 } else { 1u64 }
+            let bm = if b.main { 0u64 } else { 1u64 }
+            let by_main = am.cmp(bm)
+            if by_main != .Equal { return by_main }
+            cmp_str(lower(a.path), lower(b.path))
+        }
+    }
+}
+
+/// UI order. Under size sort, unmeasured rows come last in either direction.
+pub fn cmp_worktrees(a: Worktree, b: Worktree, key: SortKey, desc: bool) -> Ordering {
+    if key == .Size && a.measured != b.measured {
+        return if a.measured { .Less } else { .Greater }
+    }
+    let order = cmp_rank(a, b, key)
+    if !desc { return order }
+    match order {
+        .Less => .Greater
+        .Greater => .Less
+        .Equal => .Equal
+    }
+}

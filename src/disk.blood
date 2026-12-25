@@ -19,19 +19,6 @@ pub struct Child {
     pub meta: Meta
 }
 
-/// The filesystem as measurement sees it. Unreadable entries are simply absent.
-pub shareable service Disk default SystemDisk {
-    /// `lstat` of `path`, or `None` when it cannot be read.
-    fn meta(path: [u8]) -> Option<Meta>;
-    /// The entries of directory `path`; empty when it cannot be listed.
-    fn children(path: [u8]) -> Vec<Child>;
-}
-
-pub layer SystemDisk: Disk needs { std.os.Libc } {
-    fn meta(path: [u8]) -> Option<Meta> { system_meta(path) }
-    fn children(path: [u8]) -> Vec<Child> { system_children(path) }
-}
-
 priv fn meta_of(st: std.sys.CStat) -> Meta {
     let m = std.sys.stat_meta(st)
     let blocks = std.sys.stat_blocks(st)
@@ -90,10 +77,10 @@ priv struct LinkId {
 
 /// Allocated bytes under `root`, like `du`: symlinks and junctions count as themselves, hard links
 /// once, and directories listed in `skip` (other worktrees) are left out entirely.
-pub fn disk_usage(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> u64 needs { Disk } {
+pub fn disk_usage(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> u64 needs { std.os.Libc } {
     let top = std.bytes.of_str(root)
     let total: u64 = 0
-    if Disk.meta(top.view_of()) is .Some(m) { total = m.bytes } else { return 0 }
+    if system_meta(top.view_of()) is .Some(m) { total = m.bytes } else { return 0 }
     let seen: Set<LinkId> = []
     let stack: Vec<std.bytes.Bytes> = []
     let first = std.bytes.Bytes.new()
@@ -101,7 +88,7 @@ pub fn disk_usage(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) ->
     stack.push(move first)
     while (try stack.pop()).ok() is .Some(dir) {
         if cancelled() { break }
-        for child in Disk.children(dir.view_of()) {
+        for child in system_children(dir.view_of()) {
             let path = std.bytes.Bytes.new()
             path.push_bytes(dir.view_of())
             if !path_ends_with(dir.view_of(), sep) { path.push_str(sep) }

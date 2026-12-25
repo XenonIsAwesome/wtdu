@@ -56,7 +56,7 @@ pub fn Fixture.worktree(f: Fixture, repo: str, rel: str, branch: str) needs { st
 
 /// Scans `scan/` of the fixture and returns the finished board.
 pub fn Fixture.scan(f: Fixture) -> Board needs {
-    std.sys.Fs, std.sys.Process, Disk, std.tasks.Tasks, terminal.TermWakeSys,
+    std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys,
 } {
     let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
     let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)

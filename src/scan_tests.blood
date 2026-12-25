@@ -6,12 +6,12 @@ priv fn find(board: Board, path: str) -> Worktree needs { std.test.Asserts } {
     board.wts[0].clone()
 }
 
-priv fn size_of(path: str, skip: Set<str>) -> u64 needs { Disk } {
+priv fn size_of(path: str, skip: Set<str>) -> u64 needs { std.os.Libc } {
     disk_usage(path, skip, path_sep(), { => false })
 }
 
 test "scan: linked inside and outside the root, nested, bare, detached, locked and prunable" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
         defer std.test.TempDir.close_quiet(move tmp)
@@ -51,7 +51,7 @@ test "scan: linked inside and outside the root, nested, bare, detached, locked a
 }
 
 test "measure: ignored files count, hard links count once, symlinks are not followed" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -80,7 +80,7 @@ test "measure: ignored files count, hard links count once, symlinks are not foll
 }
 
 test "discovery: default excludes, --exclude, and --no-default-excludes" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
         defer std.test.TempDir.close_quiet(move tmp)
@@ -100,7 +100,7 @@ test "discovery: default excludes, --exclude, and --no-default-excludes" {
 }
 
 test "a repository found through several worktrees is listed once" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let f = Fixture { root: tmp.path().clone(), env: fixture_env(tmp.path()) }
         defer std.test.TempDir.close_quiet(move tmp)

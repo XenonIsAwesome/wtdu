@@ -3,7 +3,7 @@ namespace wtdu
 pub fn main() -> u8 {
     provide {
         std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks,
-        terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, wtdu.SystemDisk,
+        terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys,
     } {
         run()
     }
@@ -38,8 +38,7 @@ priv fn absolute(arg: str, home: str) -> str needs { std.sys.Fs } {
 }
 
 priv fn run() -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, Disk, std.tasks.Tasks,
-    terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
     let options = Options {}
     try {
@@ -86,7 +85,7 @@ priv fn run() -> u8 needs {
 }
 
 priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs {
-    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, Disk, std.tasks.Tasks, terminal.TermWakeSys,
+    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys,
 } {
     warn("Scanning ${std.text.join(request.roots, ", ")} ...")
     let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
@@ -133,8 +132,7 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
 }
 
 priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, Disk, std.tasks.Tasks,
-    terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
     let sep = path_sep()
     let label: Vec<str> = []

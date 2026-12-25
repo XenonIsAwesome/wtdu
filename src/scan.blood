@@ -60,7 +60,7 @@ pub fn run_scan(
     live: std.sync.Atomic<u64>,
     events: std.sync.Channel<ScanEvent>,
     waker: Option<terminal.Waker>,
-) needs { std.sys.Fs, std.sys.Process, Disk, std.tasks.Tasks, terminal.TermWakeSys } {
+) needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys } {
     let scan = req.scan
     let sep = path_sep()
 
@@ -133,7 +133,7 @@ priv fn measure_all(
     live: std.sync.Atomic<u64>,
     events: std.sync.Channel<ScanEvent>,
     waker: Option<terminal.Waker>,
-) needs { std.sys.Process, Disk, std.tasks.Tasks, terminal.TermWakeSys } {
+) needs { std.sys.Process, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys } {
     let scan = req.scan
     let count = wts.len()
     publish(events, waker, .Measuring { scan, total: count })

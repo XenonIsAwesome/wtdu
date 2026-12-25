@@ -29,7 +29,7 @@ priv fn exists(f: Fixture, rel: str) -> bool needs { std.sys.Fs } { is_dir(f.pat
 priv fn App.shows(a: App, needle: str) -> bool { std.text.join(a.lines, "\n").contains(needle) }
 
 test "removal: refused for main and bare, nothing runs" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -53,7 +53,7 @@ test "removal: refused for main and bare, nothing runs" {
 }
 
 test "removal: a clean worktree needs one confirmation, and only y confirms" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -71,7 +71,7 @@ test "removal: a clean worktree needs one confirmation, and only y confirms" {
 }
 
 test "removal: dirty needs -f and declining keeps it" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -89,7 +89,7 @@ test "removal: dirty needs -f and declining keeps it" {
 }
 
 test "removal: locked needs -f -f and shows the reason" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -106,7 +106,7 @@ test "removal: locked needs -f -f and shows the reason" {
 }
 
 test "removal: when forcing cannot help, the full error is shown and nothing is deleted" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -126,7 +126,7 @@ test "removal: when forcing cannot help, the full error is shown and nothing is 
 }
 
 test "multi-select: each force is asked, declining skips, hidden rows are left alone" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)
@@ -155,7 +155,7 @@ test "multi-select: each force is asked, declining skips, hidden rows are left a
 }
 
 test "multi-select: Esc at a force prompt aborts the rest" {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys, wtdu.SystemDisk } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
         let tmp = std.test.TempDir.new()?
         let root: str = tmp.path().clone()
         defer std.test.TempDir.close_quiet(move tmp)

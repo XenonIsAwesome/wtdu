@@ -55,6 +55,7 @@ jobs:
           mkdir check
           tar -xzf dist/wtdu-*-linux-x86_64.tar.gz -C check
           reported=$(check/wtdu --version)
+          reported=${reported%%$'\n'*}
           version=${reported#wtdu }
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             case "$GITHUB_REF_NAME" in

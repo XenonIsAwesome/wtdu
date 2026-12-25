@@ -71,7 +71,7 @@ nearest shade; `NO_COLOR` turns colour off).
 | `--missing` | Only worktrees whose directory is missing |
 | `--locked` | Only locked worktrees |
 | `--linked` | Hide main checkouts |
-| `-h`, `--help` / `--version` | Help / version |
+| `-h`, `--help` / `--version` | Help / version, Blood compiler, OS and CPU |
 
 Exit status: 0 on success, 1 when an argument is not a directory or git is missing, 2 for usage
 errors, 130 when a non-interactive run is interrupted with Ctrl-C.

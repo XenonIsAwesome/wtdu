@@ -148,7 +148,8 @@ main() {
     chmod 755 "$dir/.$exe.new"
     mv -f "$dir/.$exe.new" "$dir/$exe"
 
-    say "Installed $("$dir/$exe" --version) to $dir/$exe"
+    version=$("$dir/$exe" --version)
+    say "Installed $(printf '%s\n' "$version" | sed -n 1p) to $dir/$exe"
     command -v git >/dev/null 2>&1 || say "Note: wtdu needs git, which is not on your PATH."
     add_to_path "$dir"
 }

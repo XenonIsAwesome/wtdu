@@ -4,6 +4,43 @@ pub fn is_windows() -> bool { std.os.target() is .Windows }
 
 pub fn path_sep() -> str { if is_windows() { "\\" } else { "/" } }
 
+pub fn os_name() -> str {
+    match std.os.target() {
+        .Linux => "linux"
+        .MacOs => "macos"
+        .Windows => "windows"
+        .Wasm => "wasm"
+    }
+}
+
+/// One spelling for each CPU architecture, as the release archives use.
+pub fn normal_arch(name: str) -> str {
+    let n = name.trim()
+    if n == "x86_64" || n == "amd64" || n == "AMD64" { return "x86_64" }
+    if n == "aarch64" || n == "arm64" || n == "ARM64" { return "aarch64" }
+    if n.len() == 0 { return "unknown" }
+    n.clone()
+}
+
+/// The CPU architecture this process runs as. Blood cannot say what it was built for, so ask the
+/// system: `uname -m`, or on Windows the variable that describes the running process.
+pub fn arch_name() -> str needs { std.sys.Env, std.sys.Process } {
+    if is_windows() { return normal_arch(std.sys.Env.var("PROCESSOR_ARCHITECTURE").unwrap_or("")) }
+    let cmd = std.sys.command("uname")
+    cmd.args.push("-m")
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        normal_arch(out.stdout)
+    } catch {
+        std.sys.IoError { .. } => "unknown"
+    }
+}
+
+/// What `--version` prints. Scripts read the version from the first line.
+pub fn version_text(arch: str) -> str {
+    "wtdu $VERSION\ncompiler: blood $TOOLCHAIN\nos: ${os_name()}\narch: $arch\n"
+}
+
 /// The home directory: `HOME`, or `USERPROFILE` on Windows.
 pub fn home_dir() -> str needs { std.sys.Env } {
     let name: str = if is_windows() { "USERPROFILE" } else { "HOME" }

@@ -54,7 +54,8 @@ listed here.
   root is made absolute.
 - **CLI-2** Flags: `-o`/`--text`, `-e`/`--exclude NAME` (repeatable), `--no-default-excludes`,
   `-f`/`--filter REGEX` (repeatable), `--no-bare`, `--missing`, `--locked`, `--linked`,
-  `-h`/`--help`, plus new `--json` and `--version` (prints `wtdu X.Y.Z`).
+  `-h`/`--help`, plus new `--json` and `--version` (prints `wtdu X.Y.Z`,
+  then the Blood compiler version, the OS and the CPU architecture, one per line).
 - **CLI-3** A root that is not a directory prints `wtdu: not a directory: <path>` to stderr and exits 1.
   Usage errors exit 2. Ctrl-C in non-interactive mode exits 130.
 - **CLI-4** Non-interactive text mode is used with `-o` or when stdout is not a terminal.

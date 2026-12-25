@@ -51,7 +51,7 @@ priv fn run() -> u8 needs {
         }
     }
     if options.help { return emit(help_text()) }
-    if options.version { return emit("wtdu $VERSION\n") }
+    if options.version { return emit(version_text(arch_name())) }
 
     let home = home_dir()
     let roots: Vec<str> = []

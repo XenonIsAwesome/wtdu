@@ -188,3 +188,12 @@ test "editing the input line" {
     assert drop_word("one two  ") == "one "
     assert drop_word("one") == ""
 }
+
+test "version: the first line is the program's version, then compiler, os and arch" {
+    let lines: Vec<str> = []
+    for line in version_text("x86_64").lines() { lines.push(line.clone()) }
+    assert lines.len() == 4
+    assert lines[0] == "wtdu $VERSION" && lines[1] == "compiler: blood $TOOLCHAIN"
+    assert lines[2].starts_with("os: ") && lines[3] == "arch: x86_64"
+    assert normal_arch("arm64\n") == "aarch64" && normal_arch("AMD64") == "x86_64" && normal_arch("") == "unknown"
+}

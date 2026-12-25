@@ -30,7 +30,7 @@ pub fn help_text() -> str {
         "",
         "options:",
         "  -h, --help            show this help message and exit",
-        "  --version             print the version and exit",
+        "  --version             print the version, compiler, OS and CPU, and exit",
         "  -o, --text            print a plain text list instead of the interactive UI",
         "  --json                print one JSON object instead of the interactive UI",
         "  -e NAME, --exclude NAME",

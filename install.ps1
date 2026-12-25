@@ -60,7 +60,7 @@
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $exe = Join-Path $dir 'wtdu.exe'
         Copy-Item -LiteralPath (Join-Path $out 'wtdu.exe') -Destination $exe -Force
-        Write-Host "Installed $(& $exe --version) to $exe"
+        Write-Host "Installed $(@(& $exe --version)[0]) to $exe"
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
             Write-Host 'Note: wtdu needs git, which is not on your PATH.'
         }

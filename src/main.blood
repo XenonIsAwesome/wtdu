@@ -194,8 +194,8 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
                     a.board.apply(ev)
                     .Redraw
                 },
-                { mut a, ev, _ =>
-                    let effect = handle_event(mut a, ev)
+                { mut a, ev, rx =>
+                    let effect = handle_event(mut a, ev, rx)
                     if effect == .Rescan {
                         live.store(a.board.scan, std.sync.Ordering.Release)
                         let again = ScanRequest {
@@ -237,11 +237,16 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
     status
 }
 
-/// Applies one terminal event to the app.
-pub fn handle_event(mut a: App, ev: terminal.Event) -> Effect needs { std.sys.Process } {
+/// Applies one terminal event to the app; a paste points into the input bytes `rx`.
+pub fn handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect needs { std.sys.Process } {
     if ev is .Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return .None }
         return a.press(code, mods)
+    }
+    if ev is .Paste { span } {
+        let off: u64 = span.off.to_u64()
+        let len: u64 = span.len.to_u64()
+        if off <= rx.len() && len <= rx.len() - off { a.paste(std.text.from_utf8_lossy(rx[off..off + len])) }
     }
     .None
 }

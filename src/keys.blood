@@ -33,6 +33,24 @@ pub fn App.press(mut a: App, code: u32, mods: u8) -> Effect needs { std.sys.Proc
     }
 }
 
+/// Pasted text goes into an open prompt, a line break accepting it. It is ignored everywhere else,
+/// so that a paste can never run commands or confirm a removal.
+pub fn App.paste(mut a: App, text: str) {
+    if a.screen != .SearchForward && a.screen != .SearchBackward && a.screen != .FilterInput { return }
+    for i in 0..text.len() {
+        if !text.is_char_boundary(i) { continue }
+        let byte = text.byte(i)
+        if byte == '\n' || byte == '\r' {
+            accept_input(mut a)
+            return
+        }
+        if byte < 32 || byte == 127 { continue }
+        let next = i + 1
+        while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+        a.input.push(text[i..next])
+    }
+}
+
 priv fn App.is_boxed(a: App) -> bool {
     a.screen == .Popup || a.screen == .RemoveError || a.screen == .ConfirmRemove || a.screen == .ConfirmForce
 }

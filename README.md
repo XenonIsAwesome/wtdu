@@ -151,6 +151,8 @@ New: results appear while the scan runs (no loading screen), multi-select remova
 Changed:
 
 - Patterns are PCRE, not Python `re`. Ordinary expressions behave the same.
+- Pasted text goes into the filter and search prompts, and is ignored elsewhere, so a paste cannot
+  run commands or confirm a removal.
 - Popups wrap long lines and scroll when they do not fit, instead of being cut off.
 - `d` is refused until discovery and the row's measurement have finished.
 - Forcing with `-f -f` is offered when git says the working tree is locked, not whenever its message

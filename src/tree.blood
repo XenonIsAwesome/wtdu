@@ -1,0 +1,126 @@
+namespace wtdu
+
+/// No node: the parent of a root.
+pub const NO_NODE: u32 = 0xffff_ffff
+
+pub const NODE_DIR: u8 = 1
+/// A later hard link to a file already counted: it has size 0.
+pub const NODE_HARDLINK: u8 = 2
+
+/// One file or directory of a measured worktree. Names live once in the tree's arena and paths are
+/// rebuilt from `parent` on demand.
+@derive(Copy)
+pub struct FileNode {
+    pub size: u64
+    pub name_at: u32
+    pub name_len: u16
+    pub flags: u8
+    pub parent: u32
+    /// The entries of a directory are `first .. first + count`: they are listed together.
+    pub first: u32
+    pub count: u32
+    /// Files (not directories) at or under this node.
+    pub files: u32
+}
+
+/// Everything under one worktree, as measured. Node 0 is the worktree directory, and every node's
+/// size includes what is under it, so node 0 holds the worktree's total.
+pub struct FileTree {
+    pub nodes: Vec<FileNode> = []
+    priv names: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn FileTree.total(t: FileTree) -> u64 {
+    if t.nodes.len() == 0 { 0u64 } else { t.nodes[0].size }
+}
+
+pub fn FileTree.len(t: FileTree) -> u64 { t.nodes.len() }
+
+/// The raw name of a node (for node 0, the whole path of the worktree).
+pub fn FileTree.name_bytes(t: FileTree, i: u32) -> [u8] {
+    let n = t.nodes[i.to_u64()]
+    let at = n.name_at.to_u64()
+    t.names.view_of()[at..at + n.name_len.to_u64()]
+}
+
+/// A node's name for display; bytes that are not UTF-8 show as replacement characters.
+pub fn FileTree.name(t: FileTree, i: u32) -> str {
+    std.text.from_utf8_lossy(t.name_bytes(i))
+}
+
+/// The full path of a node.
+pub fn FileTree.path(t: FileTree, i: u32, sep: str) -> str {
+    let chain: Vec<u32> = []
+    let at = i
+    while at != NO_NODE {
+        chain.push(at)
+        at = t.nodes[at.to_u64()].parent
+    }
+    let out = ""
+    let k = chain.len()
+    while k > 0 {
+        k -= 1
+        if out.len() > 0 && !out.ends_with(sep) { out.push(sep) }
+        out.push(t.name(chain[k]))
+    }
+    out
+}
+
+/// Adds an entry under `parent` and returns its node. Entries of one directory must be added
+/// one after another. `bytes` is what the entry itself takes; call `seal` when all are added.
+pub fn FileTree.add(mut t: FileTree, parent: u32, name: [u8], dir: bool, bytes: u64, hardlink: bool) -> u32 {
+    let id = t.nodes.len().to_u32()
+    let len: u64 = if name.len > 0xffff { 0xffffu64 } else { name.len }
+    let at = t.names.len().to_u32()
+    t.names.push_bytes(name[0..len])
+    t.nodes.push(FileNode {
+        size: bytes
+        name_at: at
+        name_len: len.to_u16()
+        flags: (if dir { NODE_DIR } else { 0u8 }) | (if hardlink { NODE_HARDLINK } else { 0u8 })
+        parent
+        first: 0
+        count: 0
+        files: if dir { 0u32 } else { 1u32 }
+    })
+    if parent != NO_NODE {
+        let p = parent.to_u64()
+        if t.nodes[p].count == 0 { t.nodes[p].first = id }
+        t.nodes[p].count += 1
+    }
+    id
+}
+
+/// Adds every node's size and file count into its parent. Children come after their parents, so
+/// one pass from the end does it.
+pub fn FileTree.seal(mut t: FileTree) {
+    let i = t.nodes.len()
+    while i > 1 {
+        i -= 1
+        let n = t.nodes[i]
+        let p = n.parent.to_u64()
+        t.nodes[p].size += n.size
+        t.nodes[p].files += n.files
+    }
+}
+
+pub fn FileTree.is_dir_node(t: FileTree, i: u32) -> bool { t.nodes[i.to_u64()].flags & NODE_DIR != 0 }
+
+/// The entry of directory `at` called `name`.
+pub fn FileTree.child(t: FileTree, at: u32, name: str) -> Option<u32> {
+    let n = t.nodes[at.to_u64()]
+    for i in n.first..n.first + n.count {
+        if t.name(i) == name { return .Some(i) }
+    }
+    .None
+}
+
+/// `disk_usage` that also keeps every entry it counts.
+pub fn disk_tree(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> FileTree needs { std.os.Libc } {
+    let tree = FileTree {}
+    let _ = walk_usage(root, skip, sep, cancelled, { parent: u32, name: [u8], meta: Meta, bytes: u64 =>
+        tree.add(parent, name, meta.dir, bytes, !meta.dir && bytes == 0 && meta.bytes > 0)
+    })
+    tree.seal()
+    tree
+}

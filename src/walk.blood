@@ -54,8 +54,8 @@ priv fn step(dir: str, req: ScanRequest, sep: str, w: Walk) -> Vec<str> needs { 
     children
 }
 
-priv fn report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>, waker: Option<terminal.Waker>) needs { terminal.TermWakeSys } {
-    publish(events, waker, .Walking {
+priv fn report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>) {
+    publish(events, .Walking {
         scan
         dirs: w.dirs.load(std.sync.Ordering.Acquire)
         found: w.found.load(std.sync.Ordering.Acquire)
@@ -97,8 +97,7 @@ pub fn walker(
     w: Walk,
     live: std.sync.Atomic<u64>,
     events: std.sync.Channel<ScanEvent>,
-    waker: Option<terminal.Waker>,
-) needs { std.sys.Fs, terminal.TermWakeSys } {
+) needs { std.sys.Fs } {
     let local: Vec<str> = []
     loop {
         if local.len() == 0 {
@@ -122,7 +121,7 @@ pub fn walker(
             for c in children { local.push(c.clone()) }
             // Report before giving up the directory, so no report can follow the end of the walk.
             if (w.dirs.fetch_add(1, std.sync.Ordering.AcqRel) + 1) % 64 == 0 {
-                report(w, req.scan, events, waker)
+                report(w, req.scan, events)
             }
             if w.pending.fetch_sub(1, std.sync.Ordering.AcqRel) == 1 {
                 std.sync.Channel.close(w.work)
@@ -141,6 +140,6 @@ pub fn walker(
 }
 
 /// The walk's last report.
-pub fn walk_report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>, waker: Option<terminal.Waker>) needs { terminal.TermWakeSys } {
-    report(w, scan, events, waker)
+pub fn walk_report(w: Walk, scan: u64, events: std.sync.Channel<ScanEvent>) {
+    report(w, scan, events)
 }

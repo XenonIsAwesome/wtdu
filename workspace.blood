@@ -1,0 +1,6 @@
+/// `wtdu` is the terminal program (static musl on Linux, no native GUI code); `gui` is `wtdu-gui`,
+/// which depends on it for everything the two share.
+Workspace {
+    members: [".", "gui"]
+    toolchain: "0.0.23"
+}

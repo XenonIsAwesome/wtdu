@@ -55,6 +55,8 @@ pub fn Board.apply(mut b: Board, ev: ScanEvent) {
                 b.wts[i].measured = true
             }
         }
+        // The board keeps sizes only; the GUI takes the trees itself.
+        .Listed { .. } => {}
         .Checked { scan, path, dirty } => {
             if scan != b.scan { return }
             if b.index.lookup(path) is .Some(i) { b.wts[i].dirty = dirty }

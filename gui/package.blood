@@ -1,0 +1,13 @@
+/// `wtdu-gui`: the desktop window. It shares discovery, measurement, filtering, formatting and
+/// removal with the terminal program through the `wtdu` package.
+Package {
+    name: "wtdu.gui"
+    version: "0.2.0"
+    entry: "wtdu.gui.main"
+    caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "wtdu", caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler], allow_ffi: true }
+        Dep { name: "ui", source: .Blood, caps: [], allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood, caps: [] }
+    ]
+}

@@ -55,5 +55,7 @@ jobs:
 
   # Windows aarch64 has no Blood compiler: build.yml cross-compiles it and smoke-tests it on a
   # Windows ARM runner, both allowed to fail.
+  # Only pull requests build and smoke-test; release.yml publishes what they built.
   build:
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/build.yml

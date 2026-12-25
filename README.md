@@ -214,6 +214,12 @@ BLOOD_CPU=generic blood build --release --target x86_64-unknown-linux-musl -o wt
 
 `tests/parity.sh ./wtdu` compares the output with the script's (Linux and macOS, needs `python3`).
 
+## Releasing
+
+Push a tag `vX.Y.Z` matching `src/version.blood`. The release workflow builds nothing: it publishes
+the archives that the pull request's CI built and smoke-tested. So merge a pull request that is up to
+date with `main`, tag the result, and do it within 90 days, while those archives are kept.
+
 ## License
 
 MIT

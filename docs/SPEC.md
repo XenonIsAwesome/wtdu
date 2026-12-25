@@ -281,24 +281,25 @@ deviation and the minimum glibc version in the README and the PR.
 
 ## 9. CI and releases
 
-- **CI-1** `build.yml`, a reusable workflow, builds and packages all five targets. Both workflows
-  below call it, so a PR produces the same archives a release would.
+- **CI-1** `build.yml`, a reusable workflow, builds, packages and smoke-tests all five targets.
+  `ci.yml` calls it for pull requests only.
 - **CI-2** `ci.yml` runs on pull requests and pushes to `main`: `blood check`, `blood lint`,
-  `blood test` on each target's native runner, the parity tests, and `build.yml`. Windows aarch64 is
-  `continue-on-error`. Cross-compile it on an x86-64 Windows runner (with the MSVC ARM64 tools) and
-  test it on a Windows ARM runner.
+  `blood test` on each target's native runner and the parity tests; on pull requests also
+  `build.yml`. Windows aarch64 is `continue-on-error`. Cross-compile it on an x86-64 Windows runner
+  (with the MSVC ARM64 tools) and test it on a Windows ARM runner.
 - **CI-3** Install the pinned compiler with Blood's `tools/install/install.sh --version 0.0.23`, or
   `install.ps1 -Version 0.0.23` on Windows. Blood's `setup-blood` action at this version covers only
   macOS arm64 and Linux x86-64. Blood has no Windows ARM64 compiler release.
 - **CI-4** Confirm current GitHub-hosted runner labels before writing the matrix. Pin third-party
   actions to commit SHAs. Give workflows the least permissions they need.
-- **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run that builds and
-  uploads workflow artifacts without publishing.
+- **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run without
+  publishing. It neither builds nor smoke-tests: it takes the archives of the successful pull
+  request run for the same source, and fails if the tagged files differ from what that run built.
 - **REL-2** Fail if the tag does not match the version the program reports.
 - **REL-3** Assets: `wtdu-<version>-<suffix>.tar.gz` (`.zip` on Windows), each holding the binary,
   `README.md` and `LICENSE`, plus `SHA256SUMS.txt`.
-- **REL-4** Smoke-test each archive on its platform before publishing. Verify the Linux binaries are
-  statically linked (unless the musl fallback applies).
+- **REL-4** Each published archive was smoke-tested on its platform by the pull request run, which
+  also verifies the Linux binaries are statically linked (unless the musl fallback applies).
 - **REL-5** The publish job succeeds without the Windows aarch64 artifact and fails if any of the
   other four is missing. It publishes the release immediately, with generated notes.
 - **REL-6** Do not push any tag. The user pushes `v0.1.0`.

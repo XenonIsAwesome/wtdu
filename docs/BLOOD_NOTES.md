@@ -23,6 +23,8 @@ needed for `wtdu`; `wtdu-gui` declares none of its own either.
 | `std.sys.Env` has no `set_var`, and a program cannot extend `PATH` for its children. | On macOS the app passes git's Homebrew location to the shared code in an environment map entry. |
 | Stored closures cannot capture, and parent namespace items must be written in full. | Callbacks are passed straight into calls; the GUI writes `wtdu.X`. |
 | A package needs `ffi: Ffi {}` to use `std.os.Libc`. | `gui/package.blood` declares it, with no sources. |
+| `wtdu-gui` does not link for Windows ARM64: `ui` includes `intrin.h`, whose ARM64 half is inline assembly, and Blood passes `-fno-gnu-inline-asm` ("GNU-style inline assembly is disabled"). | No Windows ARM64 app for now (PKG-6). Its CI job stays, non-blocking; `install.ps1` installs the x86-64 app there, which Windows emulates. |
+| `blood test wtdu` also runs the tests of `wtdu.gui`. | CI selects the terminal program's tests by path: `blood test src`, and `blood test gui`. |
 
 Blood's lint treats an empty `catch` arm as a finding; arms state what happens instead
 (`continue`, `return`).

@@ -39,9 +39,9 @@ jobs:
           if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
           # The default Windows temp path uses 8.3 short names, which git spells differently.
           if [ "$RUNNER_OS" = Windows ]; then export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"; fi
-          blood check wtdu
-          blood lint wtdu
-          blood test wtdu
+          blood check src
+          blood lint src
+          blood test src
       - name: Parity with the Python script
         if: runner.os != 'Windows'
         shell: bash
@@ -90,9 +90,9 @@ jobs:
             export BLOOD_CC="$RUNNER_TEMP/wgpu/bin/cc"
             export WTDU_SHOTS="$GITHUB_WORKSPACE/screenshots"
           fi
-          blood check wtdu.gui
-          blood lint wtdu.gui
-          blood test wtdu.gui
+          blood check gui
+          blood lint gui
+          blood test gui
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: runner.os == 'Linux'
         with:

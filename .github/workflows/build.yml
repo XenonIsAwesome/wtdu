@@ -304,6 +304,7 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
         with:
           name: unverified-gui-windows-aarch64
           path: dist
@@ -311,5 +312,5 @@ jobs:
         with:
           name: dist-gui-windows-aarch64
           path: dist/*
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 90

@@ -9,7 +9,7 @@ export DEBIAN_FRONTEND=noninteractive
 $sudo apt-get update -qq
 $sudo apt-get install -y -qq --no-install-recommends ca-certificates curl git unzip wget gpg
 # Ubuntu 22.04 has no clang 19; LLVM's own repository does.
-if ! apt-cache show clang-19 >/dev/null 2>&1; then
+if ! apt-cache policy clang-19 | grep -q 'Candidate: [0-9]'; then
     . /etc/os-release
     curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | $sudo gpg --dearmor --yes -o /usr/share/keyrings/llvm.gpg
     echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-19 main" |

@@ -139,7 +139,8 @@ beside `wtdu.exe`, with a Start menu shortcut. Running the script again updates 
 |---|---|
 | Linux x86-64, ARM64 | Supported; Ubuntu 22.04 or a distribution as new |
 | macOS, Apple silicon | Supported |
-| Windows x86-64, ARM64 | Experimental; a release may not have it (see [docs/BLOOD_NOTES.md](docs/BLOOD_NOTES.md)) |
+| Windows x86-64 | Experimental; a release may not have it |
+| Windows ARM64 | No native build yet (see [docs/BLOOD_NOTES.md](docs/BLOOD_NOTES.md)); the x86-64 one is installed and emulated |
 
 It needs `git`, and on Linux a Vulkan driver and a few system libraries. On Ubuntu and Debian:
 
@@ -347,7 +348,7 @@ blood pkg fetch
 ```
 
 ```bash
-blood test wtdu
+blood test src
 ```
 
 ```bash
@@ -372,7 +373,7 @@ scripts/fetch-wgpu.sh linux-x86_64 ~/.local/wgpu-native
 BLOOD_CC=~/.local/wgpu-native/bin/cc blood build --release -o wtdu-gui wtdu.gui.main
 ```
 
-Copy `~/.local/wgpu-native/lib/libwgpu_native.so` next to the program. For `blood test wtdu.gui`,
+Copy `~/.local/wgpu-native/lib/libwgpu_native.so` next to the program. For `blood test gui`,
 fetch with `WTDU_DEV_RPATH=1` so that the tests find the library where it is, and set `WTDU_SHOTS`
 to keep the screenshots. On macOS neither is needed.
 

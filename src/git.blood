@@ -15,7 +15,7 @@ pub fn git_environment() -> Vec<str> needs { std.sys.Env } {
         try {
             let key = std.text.from_utf8_slice(entry.key.view_of())?
             let value = std.text.from_utf8_slice(entry.value.view_of())?
-            if key != "GIT_OPTIONAL_LOCKS" && key != "GIT_TERMINAL_PROMPT" { out.push("$key=$value") }
+            if key != "GIT_OPTIONAL_LOCKS" && key != "GIT_TERMINAL_PROMPT" && key != GIT_PROGRAM_KEY { out.push("$key=$value") }
         } catch {
             std.Malformed { .. } => { continue }
         }
@@ -25,9 +25,21 @@ pub fn git_environment() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
+/// An environment entry under this name says where `git` is, for a caller whose `PATH` lacks it.
+/// Never inherited: only the program itself adds it.
+pub const GIT_PROGRAM_KEY: str = "WTDU_INTERNAL_GIT"
+
+priv fn git_program(env: Vec<str>) -> str {
+    let prefix = "$GIT_PROGRAM_KEY="
+    for e in env {
+        if e.starts_with(prefix) { return e[prefix.len()..].clone() }
+    }
+    "git"
+}
+
 /// Runs `git args...` in `cwd` (empty: ours). `timeout_ns` 0 means no limit.
 pub fn run_git(env: Vec<str>, args: Vec<str>, cwd: str, timeout_ns: u64) -> GitResult needs { std.sys.Process } {
-    let cmd = std.sys.command("git")
+    let cmd = std.sys.command(git_program(env))
     for a in args { cmd.args.push(a.clone()) }
     cmd.cwd = cwd.clone()
     cmd.env = .Some(env.clone())

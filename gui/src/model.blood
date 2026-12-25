@@ -1,0 +1,394 @@
+namespace wtdu.gui
+
+/// "No index".
+pub const NONE: u64 = 0xffff_ffff_ffff_ffff
+
+@derive(std.Eq, Copy)
+pub enum Kind {
+    Top
+    Root
+    Folder
+    Project
+    Worktree
+    /// Projects whose main path lies under no scanned folder.
+    Outside
+    Dir
+    File
+}
+
+/// A level of the hierarchy above the files: root, folder, project or worktree.
+pub struct HNode {
+    pub kind: Kind
+    pub name: str
+    pub path: str
+    pub parent: u64
+    pub kids: Vec<u64> = []
+    /// Index into `Model.wts` of a worktree node.
+    pub wt: u64 = NONE
+    pub size: u64 = 0
+    pub files: u64 = 0
+    /// Missing worktrees at or under this node.
+    pub missing: u64 = 0
+    pub measured: bool = true
+}
+
+/// One item of the tree: a hierarchy node `h`, or with `f` set the file or folder `f` of the
+/// worktree at node `h`.
+@derive(std.Eq, Copy)
+pub struct Ref {
+    pub h: u64
+    pub f: u32
+}
+
+pub fn node_ref(h: u64) -> Ref { Ref { h, f: wtdu.NO_NODE } }
+
+/// The file trees of measured worktrees, found by worktree path.
+pub struct Trees {
+    pub list: Vec<wtdu.FileTree> = []
+    at: Map<str, u64> = []
+}
+
+pub fn Trees.put(mut t: Trees, path: str, move tree: wtdu.FileTree) {
+    if t.at.lookup(path) is .Some(i) {
+        t.list[i] = tree
+    } else {
+        t.at.insert(path.clone(), t.list.len())
+        t.list.push(tree)
+    }
+}
+
+pub fn Trees.index(t: Trees, path: str) -> u64 {
+    if t.at.lookup(path) is .Some(i) { i } else { NONE }
+}
+
+/// The hierarchy of the worktrees the filters let through. Node 0 is the top, above the roots.
+pub struct Model {
+    pub nodes: Vec<HNode> = []
+    pub wts: Vec<wtdu.Worktree> = []
+    /// The index in `Trees` of each of `wts`, or `NONE`.
+    pub tree_of: Vec<u64> = []
+    keys: Map<str, u64> = []
+}
+
+/// Whether `path` is `dir` or lies under it.
+pub fn inside(path: str, dir: str, sep: str) -> bool {
+    if path == dir { return true }
+    if dir.ends_with(sep) { return path.starts_with(dir) }
+    path.starts_with("$dir$sep")
+}
+
+fn last_sep(path: str, sep: str) -> u64 {
+    let i = path.len()
+    let s = sep.byte(0)
+    while i > 0 {
+        i -= 1
+        if path.byte(i) == s { return i }
+    }
+    NONE
+}
+
+/// The directory holding `path`; empty when there is none.
+pub fn parent_dir(path: str, sep: str) -> str {
+    let i = last_sep(path, sep)
+    if i == NONE { return "" }
+    if i == 0 { return if path.len() > 1 { sep.clone() } else { "" } }
+    // Keep the separator of a drive root (`C:\`).
+    if path.byte(i - 1) == ':' { return path[0..i + 1].clone() }
+    path[0..i].clone()
+}
+
+pub fn base_name(path: str, sep: str) -> str {
+    let i = last_sep(path, sep)
+    if i == NONE || i + 1 == path.len() { return path.clone() }
+    path[i + 1..].clone()
+}
+
+/// `path` below `dir`, without the separator between them.
+fn below(path: str, dir: str, sep: str) -> str {
+    if path.len() <= dir.len() { return "" }
+    let at = dir.len()
+    if !dir.ends_with(sep) { at += 1 }
+    path[at..].clone()
+}
+
+fn Model.add(mut m: Model, parent: u64, kind: Kind, key: str, name: str, path: str) -> u64 {
+    let id = m.nodes.len()
+    m.nodes.push(HNode { kind, name: name.clone(), path: path.clone(), parent })
+    if parent != NONE { m.nodes[parent].kids.push(id) }
+    m.keys.insert(key.clone(), id)
+    id
+}
+
+fn Model.lookup_or_add(mut m: Model, parent: u64, kind: Kind, key: str, name: str, path: str) -> u64 {
+    if m.keys.lookup(key) is .Some(i) { return i }
+    m.add(parent, kind, key, name, path)
+}
+
+/// Builds the hierarchy: each project sits in the folder that holds its main path, under the
+/// deepest scanned root containing it, with all of its worktrees as children.
+pub fn build_model(
+    roots: Vec<str>,
+    move wts: Vec<wtdu.Worktree>,
+    trees: Trees,
+    home: str,
+    sep: str,
+) -> Model {
+    let m = Model {}
+    let _ = m.add(NONE, .Top, "", "All", "")
+    let root_ids: Vec<u64> = []
+    for r in roots {
+        root_ids.push(m.lookup_or_add(0, .Root, "r:$r", wtdu.short_path(r, home, sep), r))
+    }
+    for i in 0..wts.len() {
+        let repo = wts[i].repo.clone()
+        let path = wts[i].path.clone()
+        let project = 0u64
+        if m.keys.lookup("p:$repo") is .Some(p) {
+            project = p
+        } else {
+            let best = NONE
+            for r in 0..roots.len() {
+                if inside(repo, roots[r], sep) && (best == NONE || roots[r].len() > roots[best].len()) {
+                    best = r
+                }
+            }
+            let at = 0u64
+            if best == NONE {
+                at = m.lookup_or_add(0, .Outside, "o:", "Outside scanned folders", "")
+            } else {
+                at = root_ids[best]
+                let root = roots[best].clone()
+                if repo != root {
+                    let dir = parent_dir(repo, sep)
+                    let chain: Vec<str> = []
+                    while dir != root && dir.len() > root.len() {
+                        chain.push(dir.clone())
+                        dir = parent_dir(dir, sep)
+                    }
+                    let k = chain.len()
+                    while k > 0 {
+                        k -= 1
+                        at = m.lookup_or_add(at, .Folder, "d:${chain[k]}", base_name(chain[k], sep), chain[k])
+                    }
+                }
+            }
+            project = m.add(at, .Project, "p:$repo", base_name(repo, sep), repo)
+        }
+        let holder = parent_dir(repo, sep)
+        let name = if path != holder && inside(path, holder, sep) {
+            below(path, holder, sep)
+        } else {
+            wtdu.short_path(path, home, sep)
+        }
+        let id = m.add(project, .Worktree, "w:$path", name, path)
+        let tree = trees.index(path)
+        m.nodes[id].wt = i
+        m.nodes[id].size = wts[i].size
+        m.nodes[id].measured = wts[i].measured
+        m.nodes[id].files = if tree == NONE { 0u64 } else { trees.list[tree].nodes[0].files.to_u64() }
+        m.nodes[id].missing = if wts[i].missing { 1u64 } else { 0u64 }
+        m.tree_of.push(tree)
+    }
+    m.wts = wts
+    // Children are added after their parents, so one pass from the end sums everything.
+    let i = m.nodes.len()
+    while i > 1 {
+        i -= 1
+        let p = m.nodes[i].parent
+        m.nodes[p].size += m.nodes[i].size
+        m.nodes[p].files += m.nodes[i].files
+        m.nodes[p].missing += m.nodes[i].missing
+        if !m.nodes[i].measured { m.nodes[p].measured = false }
+    }
+    compact_folders(mut m, sep)
+    m
+}
+
+/// Joins a folder whose only child is a folder into it, so chains read `a/b/c`.
+fn compact_folders(mut m: Model, sep: str) {
+    for i in 0..m.nodes.len() {
+        if m.nodes[i].kind != .Folder { continue }
+        while m.nodes[i].kids.len() == 1 && m.nodes[m.nodes[i].kids[0]].kind == .Folder {
+            let c = m.nodes[i].kids[0]
+            let name = "${m.nodes[i].name}$sep${m.nodes[c].name}"
+            let path = m.nodes[c].path.clone()
+            let kids: Vec<u64> = [k for k in m.nodes[c].kids]
+            for k in kids { m.nodes[k].parent = i }
+            m.keys.insert("d:$path", i)
+            m.nodes[i].name = name
+            m.nodes[i].path = path
+            m.nodes[i].kids = kids
+            // The absorbed node is left out of the tree.
+            m.nodes[c].kids = []
+        }
+    }
+}
+
+/// The file tree behind a worktree node or one of its files, or `NONE`.
+pub fn Model.tree_index(m: Model, h: u64) -> u64 {
+    let wt = m.nodes[h].wt
+    if wt == NONE { NONE } else { m.tree_of[wt] }
+}
+
+pub fn Model.kind(m: Model, trees: Trees, r: Ref) -> Kind {
+    if r.f == wtdu.NO_NODE { return m.nodes[r.h].kind }
+    let t = m.tree_index(r.h)
+    if trees.list[t].is_dir_node(r.f) { .Dir } else { .File }
+}
+
+pub fn Model.name(m: Model, trees: Trees, r: Ref) -> str {
+    if r.f == wtdu.NO_NODE { return m.nodes[r.h].name.clone() }
+    trees.list[m.tree_index(r.h)].name(r.f)
+}
+
+pub fn Model.path(m: Model, trees: Trees, r: Ref, sep: str) -> str {
+    if r.f == wtdu.NO_NODE { return m.nodes[r.h].path.clone() }
+    trees.list[m.tree_index(r.h)].path(r.f, sep)
+}
+
+pub fn Model.size(m: Model, trees: Trees, r: Ref) -> u64 {
+    if r.f == wtdu.NO_NODE { return m.nodes[r.h].size }
+    trees.list[m.tree_index(r.h)].nodes[r.f.to_u64()].size
+}
+
+pub fn Model.files(m: Model, trees: Trees, r: Ref) -> u64 {
+    if r.f == wtdu.NO_NODE { return m.nodes[r.h].files }
+    trees.list[m.tree_index(r.h)].nodes[r.f.to_u64()].files.to_u64()
+}
+
+/// Whether the item is a later hard link, counted as nothing.
+pub fn Model.is_hardlink(m: Model, trees: Trees, r: Ref) -> bool {
+    if r.f == wtdu.NO_NODE { return false }
+    trees.list[m.tree_index(r.h)].nodes[r.f.to_u64()].flags & wtdu.NODE_HARDLINK != 0
+}
+
+pub fn Model.has_kids(m: Model, trees: Trees, r: Ref) -> bool {
+    if r.f == wtdu.NO_NODE && m.nodes[r.h].kind != .Worktree { return m.nodes[r.h].kids.len() > 0 }
+    let t = m.tree_index(r.h)
+    if t == NONE { return false }
+    let at = if r.f == wtdu.NO_NODE { 0u32 } else { r.f }
+    trees.list[t].nodes[at.to_u64()].count > 0
+}
+
+pub fn Model.kids(m: Model, trees: Trees, r: Ref) -> Vec<Ref> {
+    let out: Vec<Ref> = []
+    if r.f == wtdu.NO_NODE && m.nodes[r.h].kind != .Worktree {
+        for k in m.nodes[r.h].kids { out.push(node_ref(k)) }
+        return out
+    }
+    let t = m.tree_index(r.h)
+    if t == NONE { return out }
+    let at = if r.f == wtdu.NO_NODE { 0u32 } else { r.f }
+    let n = trees.list[t].nodes[at.to_u64()]
+    for i in n.first..n.first + n.count { out.push(Ref { h: r.h, f: i }) }
+    out
+}
+
+pub fn Model.parent(m: Model, trees: Trees, r: Ref) -> Option<Ref> {
+    if r.f == wtdu.NO_NODE {
+        let p = m.nodes[r.h].parent
+        if p == NONE { return .None }
+        return .Some(node_ref(p))
+    }
+    let up = trees.list[m.tree_index(r.h)].nodes[r.f.to_u64()].parent
+    if up == 0 { .Some(node_ref(r.h)) } else { .Some(Ref { h: r.h, f: up }) }
+}
+
+/// A name for an item that survives a rebuild of the model. Empty for the top.
+pub fn Model.key(m: Model, trees: Trees, r: Ref, sep: str) -> str {
+    if r.f != wtdu.NO_NODE { return "f:${m.path(trees, r, sep)}" }
+    let n = m.nodes[r.h]
+    match n.kind {
+        .Root => "r:${n.path}"
+        .Folder => "d:${n.path}"
+        .Project => "p:${n.path}"
+        .Worktree => "w:${n.path}"
+        .Outside => "o:"
+        _ => ""
+    }
+}
+
+/// The item a key names, if it is still there.
+pub fn Model.find(m: Model, trees: Trees, key: str, sep: str) -> Option<Ref> {
+    if key.len() == 0 { return .Some(node_ref(0)) }
+    if !key.starts_with("f:") {
+        if m.keys.lookup(key) is .Some(h) { return .Some(node_ref(h)) }
+        return .None
+    }
+    let path = key[2..].clone()
+    // The deepest worktree holding the path: nested worktrees are not in their parent's tree.
+    let best = NONE
+    let best_len: u64 = 0
+    for h in 0..m.nodes.len() {
+        let n = m.nodes[h]
+        if n.kind != .Worktree || n.path.len() < best_len || n.path.len() >= path.len() { continue }
+        if inside(path, n.path, sep) {
+            best = h
+            best_len = n.path.len()
+        }
+    }
+    if best == NONE { return .None }
+    let t = m.tree_index(best)
+    if t == NONE { return .None }
+    let at = 0u32
+    for part in below(path, m.nodes[best].path, sep).split(sep) {
+        if trees.list[t].child(at, part.clone()) is .Some(c) { at = c } else { return .None }
+    }
+    .Some(Ref { h: best, f: at })
+}
+
+/// Byte order with ASCII letters compared without case.
+pub fn cmp_names(a: [u8], b: [u8]) -> Ordering {
+    let n = if a.len < b.len { a.len } else { b.len }
+    for i in 0..n {
+        let x = a[i]
+        let y = b[i]
+        if x >= 'A' && x <= 'Z' { x += 32 }
+        if y >= 'A' && y <= 'Z' { y += 32 }
+        if x < y { return .Less }
+        if x > y { return .Greater }
+    }
+    a.len.cmp(b.len)
+}
+
+fn Model.cmp(m: Model, trees: Trees, a: Ref, b: Ref, key: wtdu.SortKey, desc: bool) -> Ordering {
+    let order: Ordering = .Equal
+    if a.f != wtdu.NO_NODE {
+        let t = m.tree_index(a.h)
+        if key == .Size {
+            order = trees.list[t].nodes[a.f.to_u64()].size.cmp(trees.list[t].nodes[b.f.to_u64()].size)
+        }
+        if order == .Equal { order = cmp_names(trees.list[t].name_bytes(a.f), trees.list[t].name_bytes(b.f)) }
+    } else {
+        let x = m.nodes[a.h]
+        let y = m.nodes[b.h]
+        if key == .Size {
+            // Unmeasured items come last in either direction.
+            if x.measured != y.measured { return if x.measured { .Less } else { .Greater } }
+            order = x.size.cmp(y.size)
+        }
+        if key == .Repo && x.kind == .Worktree {
+            let xm = if m.wts[x.wt].main { 0u64 } else { 1u64 }
+            let ym = if m.wts[y.wt].main { 0u64 } else { 1u64 }
+            order = xm.cmp(ym)
+        }
+        if order == .Equal {
+            let an = std.bytes.of_str(x.name)
+            let bn = std.bytes.of_str(y.name)
+            order = cmp_names(an.view_of(), bn.view_of())
+        }
+    }
+    if !desc { return order }
+    match order {
+        .Less => .Greater
+        .Greater => .Less
+        .Equal => .Equal
+    }
+}
+
+/// The children of an item in the chosen order.
+pub fn Model.sorted(m: Model, trees: Trees, r: Ref, key: wtdu.SortKey, desc: bool) -> Vec<Ref> {
+    let out = m.kids(trees, r)
+    out.sort_by { (a: Ref, b: Ref) -> Ordering => m.cmp(trees, a, b, key, desc) }
+    out
+}

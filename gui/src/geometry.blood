@@ -1,0 +1,58 @@
+namespace wtdu.gui
+
+pub const PAD: f32 = 6.0
+pub const GAP: f32 = 4.0
+pub const BAR_H: f32 = 28.0
+pub const STATUS_H: f32 = 20.0
+pub const DIVIDER_H: f32 = 6.0
+pub const ROW_H: f32 = 22.0
+pub const SCROLLBAR_W: f32 = 10.0
+/// The least either pane is squeezed to by the divider.
+pub const PANE_MIN: f32 = 96.0
+
+/// The sizes of the main window's parts for one viewport and divider position.
+@derive(Copy)
+pub struct Geometry {
+    pub main_w: f32
+    pub side_w: f32
+    pub body_h: f32
+    pub list_h: f32
+    pub map_h: f32
+}
+
+pub fn geometry(vw: f32, vh: f32, split: f32) -> Geometry {
+    let side_w: f32 = if vw < 1000.0 { 200.0 } else { 260.0 }
+    let main_w = vw - 2.0 * PAD - side_w - GAP
+    let body_h = vh - 2.0 * PAD - 2.0 * BAR_H - STATUS_H - 3.0 * GAP
+    let list_h = (split * body_h).floor()
+    let most = body_h - PANE_MIN - DIVIDER_H
+    if list_h > most { list_h = most }
+    if list_h < PANE_MIN { list_h = PANE_MIN }
+    let map_h = body_h - list_h - DIVIDER_H
+    if map_h < 0.0 { map_h = 0.0 }
+    Geometry { main_w: if main_w < 0.0 { 0.0 } else { main_w }, side_w, body_h, list_h, map_h }
+}
+
+/// Where the list's columns start; the name column takes what the others leave.
+@derive(Copy)
+pub struct Columns {
+    pub size: f32
+    pub percent: f32
+    pub files: f32
+    pub flag: f32
+    pub dirty: f32
+    pub branch: f32
+    pub end: f32
+}
+
+pub fn columns(width: f32) -> Columns {
+    let end = width - SCROLLBAR_W
+    let wide = width >= 700.0
+    let branch = end - (if wide { 150.0 } else { 92.0 })
+    let dirty = branch - 22.0
+    let flag = dirty - 22.0
+    let files = flag - 52.0
+    let percent = files - (if wide { 110.0 } else { 66.0 })
+    let size = percent - 74.0
+    Columns { size, percent, files, flag, dirty, branch, end }
+}

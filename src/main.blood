@@ -20,23 +20,6 @@ priv fn emit(text: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-/// Absolute, lexically normalised form of a root argument (Python's `abspath`).
-priv fn absolute(arg: str, home: str) -> str needs { std.sys.Fs } {
-    let path = expand_home(arg, home)
-    if !std.path.is_abs_in(std.path.host_flavor(), path) {
-        try {
-            let cwd = std.sys.Fs.resolve(".")?
-            path = std.path.join(cwd, path)
-        } catch {
-            std.sys.IoError { .. } => { return std.path.normalize(path) }
-        }
-    }
-    let out = std.path.normalize(path)
-    let sep = path_sep()
-    while out.len() > 1 && out.ends_with(sep) && !out.ends_with(":$sep") { out = drop_last(out) }
-    out
-}
-
 priv fn run() -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
@@ -56,7 +39,7 @@ priv fn run() -> u8 needs {
     let home = home_dir()
     let roots: Vec<str> = []
     for arg in options.dirs {
-        let root = absolute(arg, home)
+        let root = absolute_root(arg, home)
         if !is_dir(root) {
             warn("wtdu: not a directory: $root")
             return 1

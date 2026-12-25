@@ -1,0 +1,1100 @@
+namespace wtdu.gui
+
+@derive(std.Eq, Copy)
+pub enum Page {
+    Folders
+    Main
+}
+
+@derive(std.Eq, Copy)
+pub enum Dialog {
+    None
+    Help
+    /// The one confirmation listing every target.
+    Confirm
+    /// `git worktree remove` is running.
+    Removing
+    /// Ask before retrying with more force.
+    Force
+    /// Why a removal cannot be done.
+    Error
+    /// Something to read and close.
+    Message
+}
+
+@derive(std.Eq, Copy)
+pub enum Drag {
+    None
+    Scrollbar
+    Divider
+}
+
+@derive(std.Eq)
+pub enum Msg {
+    PathTyped { text: str }
+    AddFolder
+    DropFolder { at: u64 }
+    TakeSuggestion { at: u64 }
+    Complete
+    Scan
+    Recent { at: u64 }
+    Leave
+    Folders
+    Rescan
+    Quit
+    Help
+    Close
+    ConfirmRemove
+    ForceRemove
+    /// Cancel at a force prompt: leave this one and go on.
+    Skip
+    SearchTyped { text: str }
+    SearchOpen { forward: bool }
+    SearchCommit
+    SearchNext
+    SearchPrev
+    FilterTyped { text: str }
+    FilterOpen
+    FilterCommit
+    ToggleFilter { which: u8 }
+    ClearFilters
+    Sort { which: u8 }
+    Move { by: i64 }
+    First
+    Last
+    Expand
+    Collapse
+    Zoom
+    ZoomOut
+    Crumb { at: u64 }
+    Mark
+    ClearMarks
+    Remove
+    OpenShell
+    OpenFolder
+    CopyPath
+    ListDown { x: f32, y: f32, clicks: u32 }
+    ListMove { y: f32 }
+    ListUp
+    ListWheel { dy: f32 }
+    MapDown { x: f32, y: f32, clicks: u32 }
+    MapHover { x: f32, y: f32 }
+    MapLeave
+    DividerDown
+    DividerMove { y: f32 }
+    DividerUp
+}
+
+/// What the program around the state has to do: everything that touches the system.
+pub enum Effect {
+    /// Check the folders and, when they are all there, call `begin_scan`.
+    Start { dirs: Vec<str> }
+    Scan { request: wtdu.ScanRequest }
+    /// Give up the running scan.
+    Cancel
+    Details { worktree: wtdu.Worktree }
+    Suggest { text: str }
+    Remove { target: wtdu.Target, force: u64 }
+    Shell { dir: str }
+    Open { dir: str }
+    Copy { text: str }
+    Quit
+}
+
+/// One line of the upper list.
+@derive(Copy)
+pub struct Row {
+    pub r: Ref
+    pub depth: u32
+    pub open: bool
+    pub expandable: bool
+}
+
+/// What the program was started with, which does not change.
+pub struct Setup {
+    pub env: Vec<str> = []
+    pub home: str = ""
+    pub sep: str = "/"
+    pub excludes: Set<str> = []
+    pub jobs: u64 = 0
+    /// What the folder screen's field starts with.
+    pub prefill: str = ""
+}
+
+/// The whole state of the window. It has no window and touches nothing, so tests drive it.
+pub struct State {
+    pub setup: Setup = Setup {}
+    pub page: Page = .Folders
+    pub path_text: str = ""
+    pub chosen: Vec<str> = []
+    pub suggestions: Vec<str> = []
+    pub recents: Recents = Recents {}
+    pub folder_error: str = ""
+    pub scan: u64 = 0
+    pub roots: Vec<str> = []
+    pub board: wtdu.Board = wtdu.new_board(0)
+    pub trees: Trees = Trees {}
+    pub palette: Palette = Palette {}
+    pub filters: wtdu.Filters = wtdu.Filters {}
+    pub sort: wtdu.SortKey = .Size
+    pub desc: bool = true
+    pub model: Model = Model {}
+    pub model_stale: bool = false
+    pub model_at_ns: u64 = 0
+    pub rows: Vec<Row> = []
+    pub rows_stale: bool = false
+    /// Items whose expansion differs from their kind's default.
+    pub toggled: Set<str> = []
+    pub selected: str = ""
+    pub sel: Option<Ref> = .None
+    /// The row to select once the rows are rebuilt, when the selected item is gone.
+    pub fallback_row: u64 = 0
+    pub list_top: f32 = 0.0
+    pub split: f32 = 0.45
+    /// The item the treemap shows; empty for everything.
+    pub zoom: str = ""
+    pub cells: Vec<Cell> = []
+    pub cells_stale: bool = false
+    pub hover: Option<u64> = .None
+    pub marks: Set<str> = []
+    pub search: Option<wtdu.Pattern> = .None
+    pub search_text: str = ""
+    pub search_forward: bool = true
+    pub filter_text: str = ""
+    pub message: str = ""
+    pub dialog: Dialog = .None
+    pub dialog_title: str = ""
+    pub lines: Vec<str> = []
+    pub removal: wtdu.Removal = wtdu.Removal {}
+    pub details_of: str = ""
+    pub details: Vec<str> = []
+    pub vw: f32 = 1200.0
+    pub vh: f32 = 800.0
+    pub drag: Drag = .None
+    /// Set when a dialog opens, until its default button has been given the focus.
+    pub focus_dialog: bool = false
+    /// Set when the folder screen comes up, until its field has the focus.
+    pub focus_path: bool = false
+    /// Set by input that changed something, for the window to draw again.
+    pub dirty: bool = true
+    pub effects: Vec<Effect> = []
+}
+
+pub fn State.geo(s: State) -> Geometry { geometry(s.vw, s.vh, s.split) }
+
+pub fn State.resize(mut s: State, vw: f32, vh: f32) -> bool {
+    if vw == s.vw && vh == s.vh { return false }
+    s.vw = vw
+    s.vh = vh
+    s.cells_stale = true
+    s.clamp_scroll()
+    true
+}
+
+pub fn State.scanning(s: State) -> bool { s.scan > 0 && s.board.phase != .Finished }
+
+/// Starts scanning `roots`, which are absolute directories that exist.
+pub fn State.begin_scan(mut s: State, roots: Vec<str>) {
+    s.scan += 1
+    s.page = .Main
+    s.roots = [r.clone() for r in roots]
+    s.recents.add(roots)
+    s.board = wtdu.new_board(s.scan)
+    s.trees = Trees {}
+    s.palette = Palette {}
+    s.model = Model {}
+    s.model_at_ns = 0
+    s.model_stale = true
+    s.rows = []
+    s.cells = []
+    s.hover = .None
+    s.sel = .None
+    s.marks = []
+    s.details_of = ""
+    s.details = []
+    s.folder_error = ""
+    s.message = ""
+    s.dialog = .None
+    s.effects.push(.Scan {
+        request: wtdu.ScanRequest {
+            scan: s.scan
+            roots: [r.clone() for r in roots]
+            excludes: s.setup.excludes.clone()
+            env: s.setup.env.clone()
+            dirty: true
+            jobs: s.setup.jobs
+            tree: true
+        }
+    })
+}
+
+/// Takes in one event of a scan; those of an older scan are dropped.
+pub fn State.apply(mut s: State, move ev: wtdu.ScanEvent) {
+    match move ev {
+        .Listed { scan, path, tree } => {
+            if scan != s.scan { return }
+            s.palette.add(tree)
+            s.trees.put(path, move tree)
+            s.model_stale = true
+        }
+        other => {
+            let finished = other is .Finished { .. }
+            let checked: str = match other {
+                .Checked { path, .. } => path.clone()
+                .Sized { path, .. } => path.clone()
+                _ => ""
+            }
+            s.board.apply(other)
+            s.model_stale = true
+            if s.selected == "w:$checked" || (finished && s.selected.starts_with("w:")) { s.request_details() }
+        }
+    }
+}
+
+/// Worktrees that pass the filters, as indices into the board.
+pub fn State.visible(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..s.board.wts.len() {
+        if s.filters.accepts(s.board.wts[i], s.setup.home, s.setup.sep) { out.push(i) }
+    }
+    out
+}
+
+/// How often the hierarchy is rebuilt while results are still coming in.
+pub const RELAYOUT_NS: u64 = 300_000_000
+
+/// Rebuilds what went stale: the hierarchy (not too often during a scan), rows and treemap.
+pub fn State.sync(mut s: State, now_ns: u64) {
+    if s.page != .Main { return }
+    if s.model_stale && (s.board.phase == .Finished || s.model.nodes.len() == 0 || now_ns >= s.model_at_ns + RELAYOUT_NS) {
+        s.model_at_ns = now_ns
+        s.rebuild()
+    }
+    if s.rows_stale { s.build_rows() }
+    if s.cells_stale { s.build_cells() }
+}
+
+pub fn State.rebuild(mut s: State) {
+    let wts: Vec<wtdu.Worktree> = []
+    for i in s.visible() { wts.push(s.board.wts[i].clone()) }
+    s.model = build_model(s.roots, move wts, s.trees, s.setup.home, s.setup.sep)
+    s.model_stale = false
+    s.rows_stale = true
+    s.cells_stale = true
+    s.hover = .None
+    s.sel = if s.selected.len() == 0 { .None } else { s.model.find(s.trees, s.selected, s.setup.sep) }
+    // A zoomed item that is gone gives way to the nearest one still there.
+    while s.zoom.len() > 0 && s.model.find(s.trees, s.zoom, s.setup.sep) is .None {
+        s.zoom = fallback_zoom(s.zoom, s.setup.sep)
+    }
+}
+
+fn fallback_zoom(key: str, sep: str) -> str {
+    if !key.starts_with("f:") { return "" }
+    let up = parent_dir(key[2..].clone(), sep)
+    if up.len() == 0 { "" } else { "f:$up" }
+}
+
+fn default_open(kind: Kind) -> bool { kind == .Root || kind == .Folder || kind == .Project || kind == .Outside }
+
+pub fn State.is_open(s: State, r: Ref) -> bool {
+    let kind = s.model.kind(s.trees, r)
+    default_open(kind) != s.toggled.contains(s.model.key(s.trees, r, s.setup.sep))
+}
+
+pub fn State.set_open(mut s: State, r: Ref, open: bool) {
+    if s.is_open(r) == open { return }
+    let key = s.model.key(s.trees, r, s.setup.sep)
+    if s.toggled.contains(key) { let _ = s.toggled.remove(key) } else { s.toggled.insert(key) }
+    s.rows_stale = true
+}
+
+fn State.add_rows(s: State, r: Ref, depth: u32, mut out: Vec<Row>) {
+    for k in s.model.sorted(s.trees, r, s.sort, s.desc) {
+        let expandable = s.model.has_kids(s.trees, k)
+        let open = expandable && s.is_open(k)
+        out.push(Row { r: k, depth, open, expandable })
+        if open { s.add_rows(k, depth + 1, mut out) }
+    }
+}
+
+pub fn State.build_rows(mut s: State) {
+    let out: Vec<Row> = []
+    if s.model.nodes.len() > 0 { s.add_rows(node_ref(0), 0, mut out) }
+    s.rows = out
+    s.rows_stale = false
+    if s.sel is .None && s.selected.len() > 0 && s.rows.len() > 0 {
+        let at = if s.fallback_row < s.rows.len() { s.fallback_row } else { s.rows.len() - 1 }
+        s.select(s.rows[at].r)
+    }
+    s.clamp_scroll()
+}
+
+/// The item the treemap is zoomed on.
+pub fn State.zoom_ref(s: State) -> Ref {
+    if s.zoom.len() == 0 { return node_ref(0) }
+    match s.model.find(s.trees, s.zoom, s.setup.sep) {
+        .Some(r) => r
+        .None => node_ref(0)
+    }
+}
+
+pub fn State.build_cells(mut s: State) {
+    s.cells_stale = false
+    s.hover = .None
+    s.cells = []
+    if s.model.nodes.len() == 0 { return }
+    let g = s.geo()
+    let root = s.zoom_ref()
+    s.cells = treemap(s.model, s.trees, root, root.h != 0 || root.f != wtdu.NO_NODE, ui.Rect.new(0.0, 0.0, g.main_w, g.map_h))
+}
+
+pub fn State.row_of(s: State, r: Ref) -> u64 {
+    for i in 0..s.rows.len() {
+        if s.rows[i].r == r { return i }
+    }
+    NONE
+}
+
+pub fn State.selected_row(s: State) -> u64 {
+    match s.sel {
+        .Some(r) => s.row_of(r)
+        .None => NONE
+    }
+}
+
+/// The worktree (index into `model.wts`) an item is or lies in.
+pub fn State.worktree_of(s: State, r: Ref) -> u64 { s.model.nodes[r.h].wt }
+
+pub fn State.request_details(mut s: State) {
+    if !s.selected.starts_with("w:") { return }
+    for w in s.board.wts {
+        if "w:${w.path}" == s.selected {
+            s.effects.push(.Details { worktree: w.clone() })
+            return
+        }
+    }
+}
+
+pub fn State.select(mut s: State, r: Ref) {
+    let key = s.model.key(s.trees, r, s.setup.sep)
+    s.sel = .Some(r)
+    if key == s.selected { return }
+    s.selected = key
+    s.details_of = ""
+    s.details = []
+    s.request_details()
+}
+
+/// How many rows of the list are on screen at once.
+pub fn State.page_rows(s: State) -> u64 {
+    let n = ((s.geo().list_h - ROW_H) / ROW_H).floor()
+    if n < 1.0 { 1u64 } else { n.to_u64() }
+}
+
+pub fn State.max_scroll(s: State) -> f32 {
+    let over = s.rows.len().to_f32() * ROW_H - (s.geo().list_h - ROW_H)
+    if over > 0.0 { over } else { 0.0 }
+}
+
+pub fn State.clamp_scroll(mut s: State) {
+    let most = s.max_scroll()
+    if s.list_top > most { s.list_top = most }
+    if s.list_top < 0.0 { s.list_top = 0.0 }
+}
+
+pub fn State.reveal_row(mut s: State, at: u64) {
+    if at == NONE { return }
+    let top = at.to_f32() * ROW_H
+    let height = s.geo().list_h - ROW_H
+    if top < s.list_top { s.list_top = top }
+    if top + ROW_H > s.list_top + height { s.list_top = top + ROW_H - height }
+    s.clamp_scroll()
+}
+
+/// Expands whatever holds `r`, selects it, scrolls the list to it, and zooms the treemap out
+/// until it shows it.
+pub fn State.reveal(mut s: State, r: Ref) {
+    let above: Vec<Ref> = []
+    let at = r
+    loop {
+        match s.model.parent(s.trees, at) {
+            .Some(p) => {
+                above.push(p)
+                at = p
+            }
+            .None => { break }
+        }
+    }
+    for p in above {
+        if p != node_ref(0) { s.set_open(p, true) }
+    }
+    s.select(r)
+    if s.rows_stale { s.build_rows() }
+    s.reveal_row(s.row_of(r))
+    if s.zoom.len() > 0 {
+        let root = s.zoom_ref()
+        let inside_zoom = r == root
+        for p in above {
+            if p == root { inside_zoom = true }
+        }
+        if !inside_zoom {
+            s.zoom = ""
+            s.cells_stale = true
+        }
+    }
+}
+
+/// Zooms into an item; a file zooms into what holds it.
+pub fn State.zoom_into(mut s: State, r: Ref) {
+    let target = r
+    if s.model.kind(s.trees, r) == .File {
+        if s.model.parent(s.trees, r) is .Some(p) { target = p }
+    }
+    if !s.model.has_kids(s.trees, target) { return }
+    let key = s.model.key(s.trees, target, s.setup.sep)
+    if key != s.zoom {
+        s.zoom = key
+        s.cells_stale = true
+    }
+}
+
+pub fn State.zoom_out(mut s: State) {
+    if s.zoom.len() == 0 { return }
+    let at = s.zoom_ref()
+    s.zoom = match s.model.parent(s.trees, at) {
+        .Some(p) => s.model.key(s.trees, p, s.setup.sep)
+        .None => ""
+    }
+    s.cells_stale = true
+}
+
+/// The items from the top down to the zoomed one, for the breadcrumb.
+pub fn State.crumbs(s: State) -> Vec<Ref> {
+    let chain: Vec<Ref> = []
+    if s.model.nodes.len() == 0 { return chain }
+    let at = s.zoom_ref()
+    chain.push(at)
+    loop {
+        match s.model.parent(s.trees, at) {
+            .Some(p) => {
+                chain.push(p)
+                at = p
+            }
+            .None => { break }
+        }
+    }
+    let out: Vec<Ref> = []
+    let i = chain.len()
+    while i > 0 {
+        i -= 1
+        out.push(chain[i])
+    }
+    out
+}
+
+/// Count and total size of the marked worktrees.
+pub fn State.marked(s: State) -> (u64, u64) {
+    let count: u64 = 0
+    let size: u64 = 0
+    for w in s.board.wts {
+        if s.marks.contains(w.path) {
+            count += 1
+            size += w.size
+        }
+    }
+    (count, size)
+}
+
+pub fn State.board_index(s: State, path: str) -> u64 {
+    for i in 0..s.board.wts.len() {
+        if s.board.wts[i].path == path { return i }
+    }
+    NONE
+}
+
+/// The path of the selected worktree; empty when the selection is something else.
+pub fn State.selected_worktree(s: State) -> str {
+    if s.selected.starts_with("w:") { s.selected[2..].clone() } else { "" }
+}
+
+pub fn State.toggle_mark(mut s: State, path: str) {
+    let i = s.board_index(path)
+    if i == NONE { return }
+    if s.board.wts[i].main || s.board.wts[i].bare {
+        s.message = wtdu.REFUSAL.clone()
+        return
+    }
+    if s.marks.contains(path) {
+        let _ = s.marks.remove(path)
+    } else {
+        let _ = s.marks.insert(path.clone())
+    }
+}
+
+/// Why Remove cannot be used now; empty when it can.
+pub fn State.remove_blocked(s: State) -> str {
+    if s.marks.len() == 0 && s.selected_worktree().len() == 0 { return "Select a worktree, or mark some, to remove" }
+    if s.sel is .Some(r) {
+        let kind = s.model.kind(s.trees, r)
+        if kind == .File || kind == .Dir || kind == .Folder || kind == .Root { return "A file or folder cannot be removed, only a worktree" }
+    }
+    if s.board.phase == .Walking || s.board.phase == .Querying { return "Still scanning: worktrees can be removed once all are found" }
+    let path = s.selected_worktree()
+    if s.marks.len() == 0 {
+        let i = s.board_index(path)
+        if i != NONE && !s.board.wts[i].measured { return "Still measuring this worktree" }
+    } else {
+        for w in s.board.wts {
+            if s.marks.contains(w.path) && !w.measured { return "Still measuring a marked worktree" }
+        }
+    }
+    ""
+}
+
+pub fn State.message_box(mut s: State, dialog: Dialog, title: str, move lines: Vec<str>) {
+    s.dialog = dialog
+    s.focus_dialog = dialog != .Removing && dialog != .None
+    s.dialog_title = title.clone()
+    s.lines = lines
+}
+
+fn State.start_removal(mut s: State) {
+    if s.dialog != .None { return }
+    let why = s.remove_blocked()
+    if why.len() > 0 {
+        s.message = why
+        return
+    }
+    let selected = s.board_index(s.selected_worktree())
+    match move wtdu.plan_removal(s.board.wts, s.visible(), s.marks, selected, s.board.phase) {
+        .NothingVisible { hidden } => { s.message = "No marked rows are visible ($hidden hidden by filters)" }
+        .Refused => { s.message_box(.Error, "Delete", [wtdu.REFUSAL.clone()]) }
+        .Unready => { s.message = "Still scanning: cannot remove until measuring has finished for this row" }
+        .Confirm { queue, batch, hidden } => {
+            let lines = wtdu.removal_question(queue, batch, hidden, s.setup.home, s.setup.sep)
+            s.removal = wtdu.Removal { queue, batch }
+            s.message_box(.Confirm, "Delete", move lines)
+        }
+    }
+}
+
+/// Asks for the next queued removal, or finishes.
+fn State.advance_removal(mut s: State) {
+    match move s.removal.current() {
+        .Some((target, force)) => {
+            s.dialog = .Removing
+            s.effects.push(.Remove { target, force })
+        }
+        .None => {
+            if s.removal.batch {
+                s.message_box(.Message, "Delete", [s.removal.summary()])
+            } else {
+                s.dialog = .None
+                if s.removal.removed > 0 { s.message = "Removed" }
+            }
+            s.removal = wtdu.Removal {}
+        }
+    }
+}
+
+fn State.forget(mut s: State, path: str) {
+    let _ = s.marks.remove(path)
+    if s.selected == "w:$path" {
+        let at = s.selected_row()
+        s.fallback_row = if at == NONE { 0u64 } else { at }
+        s.sel = .None
+    }
+    s.board.remove(path)
+    s.model_stale = false
+    s.rebuild()
+    s.build_rows()
+    s.build_cells()
+}
+
+/// The outcome of the `Effect.Remove` last asked for.
+pub fn State.removal_done(mut s: State, move attempt: wtdu.Attempt) {
+    match move s.removal.apply(move attempt) {
+        .Removed { path } => {
+            s.forget(path)
+            s.advance_removal()
+        }
+        .Ask { path, question, .. } => {
+            let lines: Vec<str> = [wtdu.short_path(path, s.setup.home, s.setup.sep)]
+            for q in question { lines.push(q.clone()) }
+            s.message_box(.Force, "Force delete", move lines)
+        }
+        .Error { output, .. } => { s.message_box(.Error, "Error", [o.clone() for o in output]) }
+    }
+}
+
+pub fn State.details_ready(mut s: State, path: str, move lines: Vec<str>) {
+    if s.selected == "w:$path" {
+        s.details_of = path.clone()
+        s.details = lines
+    }
+}
+
+pub fn State.suggested(mut s: State, text: str, move found: Vec<str>) {
+    if text == s.path_text { s.suggestions = found }
+}
+
+/// Takes a set of saved or typed folders to the program, which checks and scans them.
+fn State.start(mut s: State, dirs: Vec<str>) {
+    let out: Vec<str> = []
+    for d in dirs {
+        let t = d.trim()
+        if t.len() > 0 { out.push(t.clone()) }
+    }
+    if out.len() == 0 {
+        s.folder_error = "Type a folder to scan"
+        return
+    }
+    s.effects.push(.Start { dirs: out })
+}
+
+fn State.add_folder(mut s: State) {
+    let text = s.path_text.trim().clone()
+    if text.len() == 0 { return }
+    let have = false
+    for c in s.chosen {
+        if c == text { have = true }
+    }
+    if !have { s.chosen.push(text) }
+    s.path_text = ""
+    s.suggestions = []
+}
+
+fn State.apply_filters(mut s: State) {
+    s.model_stale = false
+    s.rebuild()
+    s.build_rows()
+    s.build_cells()
+    // A selection the filters hid is let go.
+    if s.sel is .None {
+        s.selected = ""
+        s.details = []
+        s.details_of = ""
+    } else {
+        s.reveal_row(s.selected_row())
+    }
+}
+
+fn State.resorted(mut s: State) {
+    s.build_rows()
+    s.reveal_row(s.selected_row())
+}
+
+fn State.move_selection(mut s: State, by: i64) {
+    if s.rows.len() == 0 { return }
+    let at = s.selected_row()
+    let next: u64 = 0
+    if at != NONE {
+        let want = at.to_i64() + by
+        next = if want < 0 { 0u64 } else { want.to_u64() }
+    }
+    if next >= s.rows.len() { next = s.rows.len() - 1 }
+    s.select(s.rows[next].r)
+    s.reveal_row(next)
+}
+
+/// One pass over every item in display order, for search.
+struct Hunt {
+    after: bool = false
+    first: Option<Ref> = .None
+    last: Option<Ref> = .None
+    next: Option<Ref> = .None
+    before: Option<Ref> = .None
+}
+
+fn State.hits(s: State, p: wtdu.Pattern, r: Ref, path: str) -> bool {
+    // A pattern naming a separator means paths; otherwise names, so that a folder's name does not
+    // match everything under it.
+    if p.text.contains(s.setup.sep) {
+        return p.found_in(path) || p.found_in(wtdu.short_path(path, s.setup.home, s.setup.sep))
+    }
+    if p.found_in(s.model.name(s.trees, r)) { return true }
+    r.f == wtdu.NO_NODE && s.model.nodes[r.h].kind == .Worktree && p.found_in(s.model.wts[s.model.nodes[r.h].wt].branch)
+}
+
+fn State.hunt(s: State, p: wtdu.Pattern, r: Ref, mut h: Hunt) {
+    for k in s.model.sorted(s.trees, r, s.sort, s.desc) {
+        let selected = s.sel is .Some(x) && x == k
+        if selected {
+            h.after = true
+        } else if s.hits(p, k, s.model.path(s.trees, k, s.setup.sep)) {
+            if h.first is .None { h.first = .Some(k) }
+            h.last = .Some(k)
+            if h.after {
+                if h.next is .None { h.next = .Some(k) }
+            } else {
+                h.before = .Some(k)
+            }
+        }
+        if s.model.has_kids(s.trees, k) { s.hunt(p, k, mut h) }
+    }
+}
+
+/// Selects the next match of the last search (`same_direction`) or the previous one, wrapping.
+pub fn State.jump(mut s: State, same_direction: bool) {
+    let forward = s.search_forward == same_direction
+    let h = Hunt {}
+    match s.search {
+        .None => {
+            s.message = "No previous search pattern"
+            return
+        }
+        .Some(p) => {
+            if s.model.nodes.len() == 0 { return }
+            s.hunt(p, node_ref(0), mut h)
+            if h.first is .None && !(s.sel is .Some(x) && s.hits(p, x, s.model.path(s.trees, x, s.setup.sep))) {
+                s.message = "Pattern not found: ${p.text}"
+                return
+            }
+        }
+    }
+    let here = if forward { h.next } else { h.before }
+    let wrapped = here is .None
+    let found = if wrapped { if forward { h.first } else { h.last } } else { here }
+    if wrapped {
+        s.message = if forward { "Search hit the bottom, continued at the top" } else { "Search hit the top, continued at the bottom" }
+    } else {
+        s.message = ""
+    }
+    if found is .Some(r) { s.reveal(r) }
+}
+
+fn State.list_down(mut s: State, x: f32, y: f32, clicks: u32) {
+    let g = s.geo()
+    let col = columns(g.main_w)
+    if x >= col.end {
+        s.drag = .Scrollbar
+        s.scroll_to_pointer(y)
+        return
+    }
+    if y < ROW_H {
+        if x < col.size { s.sort_by(1) } else if x < col.percent { s.sort_by(0) } else if x >= col.branch { s.sort_by(2) }
+        return
+    }
+    let at = ((y - ROW_H + s.list_top) / ROW_H).floor().to_u64()
+    if at >= s.rows.len() { return }
+    let row = s.rows[at]
+    let indent = 4.0 + row.depth.to_f32() * INDENT
+    s.select(row.r)
+    if row.expandable && x >= indent && x < indent + INDENT {
+        s.set_open(row.r, !row.open)
+        s.build_rows()
+        return
+    }
+    if s.model.kind(s.trees, row.r) == .Worktree && x >= indent + INDENT && x < indent + INDENT + CHECK_W {
+        s.toggle_mark(s.model.path(s.trees, row.r, s.setup.sep))
+        return
+    }
+    // The treemap follows: out of the zoom if need be.
+    s.reveal(row.r)
+    if clicks == 2 && row.expandable {
+        s.set_open(row.r, !row.open)
+        s.build_rows()
+    }
+}
+
+pub const INDENT: f32 = 14.0
+pub const CHECK_W: f32 = 16.0
+
+fn State.scroll_to_pointer(mut s: State, y: f32) {
+    let height = s.geo().list_h - ROW_H
+    if height <= 0.0 { return }
+    let share = (y - ROW_H) / height
+    s.list_top = share * (s.rows.len().to_f32() * ROW_H) - height / 2.0
+    s.clamp_scroll()
+}
+
+fn State.map_down(mut s: State, x: f32, y: f32, clicks: u32) {
+    if cell_at(s.cells, x, y) is .Some(i) {
+        let c = s.cells[i]
+        if clicks >= 2 {
+            s.zoom_into(c.r)
+        } else {
+            s.reveal(c.r)
+        }
+    }
+}
+
+/// Sorts by size (0), path (1) or repository (2); the active one again reverses it.
+pub fn State.sort_by(mut s: State, which: u8) {
+    let next: wtdu.SortKey = if which == 0 { .Size } else if which == 1 { .Path } else { .Repo }
+    s.desc = if next == s.sort { !s.desc } else { next == .Size }
+    s.sort = next
+    s.resorted()
+}
+
+fn State.open_target(s: State) -> Option<(Ref, str)> {
+    match s.sel {
+        .Some(r) => .Some((r, s.model.path(s.trees, r, s.setup.sep)))
+        .None => .None
+    }
+}
+
+/// The directory an item is, or is in; empty when it has none.
+pub fn State.directory_of(s: State, r: Ref) -> str {
+    let kind = s.model.kind(s.trees, r)
+    let path = s.model.path(s.trees, r, s.setup.sep)
+    if kind == .File { return parent_dir(path, s.setup.sep) }
+    if kind == .Worktree && s.model.wts[s.model.nodes[r.h].wt].missing { return "" }
+    path
+}
+
+/// Handles one message.
+pub fn State.update(mut s: State, move msg: Msg) {
+    match move msg {
+        .PathTyped { text } => {
+            s.path_text = text.clone()
+            s.folder_error = ""
+            if text.len() == 0 { s.suggestions = [] } else { s.effects.push(.Suggest { text }) }
+        }
+        .AddFolder => { s.add_folder() }
+        .DropFolder { at } => {
+            if at < s.chosen.len() {
+                let kept: Vec<str> = []
+                for i in 0..s.chosen.len() {
+                    if i != at { kept.push(s.chosen[i].clone()) }
+                }
+                s.chosen = kept
+            }
+        }
+        .TakeSuggestion { at } => {
+            if at < s.suggestions.len() {
+                let text = "${s.suggestions[at]}${s.setup.sep}"
+                s.path_text = text.clone()
+                s.suggestions = []
+                s.effects.push(.Suggest { text })
+            }
+        }
+        .Complete => {
+            if s.suggestions.len() > 0 { s.update(.TakeSuggestion { at: 0 }) }
+        }
+        .Scan => {
+            let dirs: Vec<str> = [c.clone() for c in s.chosen]
+            let typed = s.path_text.trim()
+            if typed.len() > 0 { dirs.push(typed.clone()) }
+            s.start(dirs)
+        }
+        .Recent { at } => {
+            if at < s.recents.sets.len() {
+                let dirs: Vec<str> = [d.clone() for d in s.recents.sets[at]]
+                s.start(dirs)
+            }
+        }
+        .Leave => {}
+        .Folders => {
+            if s.dialog != .None { return }
+            s.page = .Folders
+            s.chosen = []
+            s.path_text = s.setup.prefill.clone()
+            s.focus_path = true
+            s.suggestions = []
+            s.folder_error = ""
+            if s.scanning() {
+                s.board.phase = .Finished
+                s.effects.push(.Cancel)
+            }
+        }
+        .Rescan => {
+            if s.dialog != .None || s.page != .Main { return }
+            let roots: Vec<str> = [r.clone() for r in s.roots]
+            s.begin_scan(roots)
+        }
+        .Quit => {
+            if s.dialog == .Removing { return }
+            s.effects.push(.Quit)
+        }
+        .Help => {
+            if s.dialog == .None { s.message_box(.Help, "Keyboard shortcuts", help_lines()) }
+        }
+        .Close => {
+            match s.dialog {
+                // Esc at a force prompt gives up the rest of the batch.
+                .Force => {
+                    s.removal.abort()
+                    s.advance_removal()
+                }
+                .Error => {
+                    if s.removal.queue.len() > 0 { s.advance_removal() } else { s.dialog = .None }
+                }
+                .Confirm => {
+                    s.removal = wtdu.Removal {}
+                    s.dialog = .None
+                }
+                .Removing => {}
+                _ => { s.dialog = .None }
+            }
+        }
+        .ConfirmRemove => {
+            if s.dialog == .Confirm { s.advance_removal() }
+        }
+        .ForceRemove => {
+            if s.dialog == .Force { s.advance_removal() }
+        }
+        .Skip => {
+            if s.dialog == .Force {
+                s.removal.decline()
+                s.advance_removal()
+            }
+        }
+        .SearchTyped { text } => { s.search_text = text }
+        .SearchOpen { forward } => {
+            s.search_forward = forward
+            s.search_text = ""
+        }
+        .SearchCommit => {
+            if s.search_text.len() > 0 { s.search = .Some(wtdu.pattern(s.search_text, s.search_text, false)) }
+            s.jump(true)
+        }
+        .SearchNext => { s.jump(true) }
+        .SearchPrev => { s.jump(false) }
+        .FilterTyped { text } => { s.filter_text = text }
+        .FilterOpen => {}
+        .FilterCommit => {
+            s.filters.set_pattern(s.filter_text)
+            s.apply_filters()
+        }
+        .ToggleFilter { which } => {
+            if which == 0 {
+                s.filters.no_bare = !s.filters.no_bare
+            } else if which == 1 {
+                s.filters.missing = !s.filters.missing
+            } else if which == 2 {
+                s.filters.locked = !s.filters.locked
+            } else {
+                s.filters.linked = !s.filters.linked
+            }
+            s.apply_filters()
+        }
+        .ClearFilters => {
+            s.filters.clear()
+            s.filter_text = ""
+            s.message = "Filters cleared"
+            s.apply_filters()
+        }
+        .Sort { which } => { s.sort_by(which) }
+        .Move { by } => {
+            let page = s.page_rows().to_i64()
+            s.move_selection(if by == 1000 { page } else if by == -1000 { -page } else { by })
+        }
+        .First => { s.move_selection(-9_000_000_000_000) }
+        .Last => { s.move_selection(9_000_000_000_000) }
+        .Expand => {
+            if s.sel is .Some(r) {
+                if s.model.has_kids(s.trees, r) {
+                    s.set_open(r, true)
+                    s.build_rows()
+                }
+            }
+        }
+        .Collapse => {
+            if s.sel is .Some(r) {
+                if s.model.has_kids(s.trees, r) && s.is_open(r) {
+                    s.set_open(r, false)
+                    s.build_rows()
+                } else if s.model.parent(s.trees, r) is .Some(p) {
+                    if p != node_ref(0) {
+                        s.select(p)
+                        s.reveal_row(s.selected_row())
+                    }
+                }
+            }
+        }
+        .Zoom => {
+            if s.sel is .Some(r) { s.zoom_into(r) }
+        }
+        .ZoomOut => { s.zoom_out() }
+        .Crumb { at } => {
+            let chain = s.crumbs()
+            if at < chain.len() {
+                s.zoom = s.model.key(s.trees, chain[at], s.setup.sep)
+                s.cells_stale = true
+            }
+        }
+        .Mark => {
+            let path = s.selected_worktree()
+            if path.len() == 0 {
+                s.message = "Only worktrees can be marked"
+                return
+            }
+            s.toggle_mark(path)
+            // As in the terminal, marking moves on to the next row.
+            if s.marks.contains(path) { s.move_selection(1) }
+        }
+        .ClearMarks => { s.marks = [] }
+        .Remove => { s.start_removal() }
+        .OpenShell => {
+            if s.open_target() is .Some((r, _)) {
+                let dir = s.directory_of(r)
+                if dir.len() > 0 { s.effects.push(.Shell { dir }) } else { s.message = "Nothing to open a shell in" }
+            }
+        }
+        .OpenFolder => {
+            if s.open_target() is .Some((r, _)) {
+                let dir = s.directory_of(r)
+                if dir.len() > 0 { s.effects.push(.Open { dir }) } else { s.message = "There is no folder to open" }
+            }
+        }
+        .CopyPath => {
+            if s.open_target() is .Some((_, path)) {
+                if path.len() > 0 { s.effects.push(.Copy { text: path }) }
+            }
+        }
+        .ListDown { x, y, clicks } => { s.list_down(x, y, clicks) }
+        .ListMove { y } => {
+            if s.drag == .Scrollbar { s.scroll_to_pointer(y) }
+        }
+        .ListUp => { s.drag = .None }
+        .ListWheel { dy } => {
+            s.list_top += dy
+            s.clamp_scroll()
+        }
+        .MapDown { x, y, clicks } => { s.map_down(x, y, clicks) }
+        .MapHover { x, y } => { s.hover = cell_at(s.cells, x, y) }
+        .MapLeave => { s.hover = .None }
+        .DividerDown => { s.drag = .Divider }
+        .DividerMove { y } => {
+            if s.drag != .Divider { return }
+            let g = s.geo()
+            if g.body_h <= 0.0 { return }
+            let want = g.list_h + y - DIVIDER_H / 2.0
+            // Kept within what `geometry` allows, so dragging back answers at once.
+            let low = PANE_MIN
+            let high = g.body_h - PANE_MIN - DIVIDER_H
+            let h = if want > high { high } else { want }
+            let held = if h < low { low } else { h }
+            s.split = (held + 0.5) / g.body_h
+            s.cells_stale = true
+            s.clamp_scroll()
+        }
+        .DividerUp => { s.drag = .None }
+    }
+}
+
+pub fn help_lines() -> Vec<str> {
+    [
+        "Up Down j k        move            PgUp PgDn Home End   page, ends",
+        "Right Left         expand, collapse",
+        "Enter              zoom into       Backspace            zoom out",
+        "s  o  p            sort by size, path, repository (again reverses)",
+        "/  ?  n  N         search forward, backward, next, previous",
+        "f                  filter by path or branch (regex, !x negates, empty clears)",
+        "B  !  L  *         hide bare, only missing, only locked, hide main",
+        "F                  clear all filters",
+        "Space  u           mark or unmark, clear marks",
+        "d  Delete          remove marked or selected worktrees",
+        "b                  open a shell here",
+        "e                  open in the file manager",
+        "c                  copy the path",
+        "r                  rescan        O   choose folders",
+        "h  F1              this help     q   quit",
+        "Esc                leave a text field, close a dialog",
+        "",
+        "Flags:  * main checkout   ! missing   L locked   B bare",
+        "Status: M modified or untracked files   ? unknown or not checked yet",
+    ]
+}

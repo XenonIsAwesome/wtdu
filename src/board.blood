@@ -92,3 +92,6 @@ pub fn Board.restart(mut b: Board) {
     b.done = 0
     b.total = 0
 }
+
+/// An empty board for scan number `scan`.
+pub fn new_board(scan: u64) -> Board { Board { scan } }

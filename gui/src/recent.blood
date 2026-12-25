@@ -1,0 +1,85 @@
+namespace wtdu.gui
+
+/// How many recently scanned folder sets are kept.
+pub const RECENT_MAX: u64 = 10
+
+/// The recently scanned folder sets, newest first: the only thing wtdu-gui saves.
+pub struct Recents {
+    pub sets: Vec<Vec<str>> = []
+}
+
+/// One set per line, its folders separated by tabs. Anything unreadable is skipped.
+pub fn parse_recents(text: str) -> Recents {
+    let out = Recents {}
+    for line in text.lines() {
+        if out.sets.len() == RECENT_MAX { break }
+        let set: Vec<str> = []
+        for part in line.split("\t") {
+            if part.len() > 0 { set.push(part.clone()) }
+        }
+        if set.len() > 0 { out.sets.push(set) }
+    }
+    out
+}
+
+pub fn Recents.render(r: Recents) -> str {
+    let out = ""
+    for set in r.sets {
+        out.push(std.text.join(set, "\t"))
+        out.push("\n")
+    }
+    out
+}
+
+/// Puts a set first, dropping an equal older one. Folders whose names could not be read back are
+/// not recorded.
+pub fn Recents.add(mut r: Recents, set: Vec<str>) {
+    if set.len() == 0 { return }
+    for d in set {
+        if d.len() == 0 || d.contains("\t") || d.contains("\n") || d.contains("\r") { return }
+    }
+    let key = std.text.join(set, "\t")
+    let next: Vec<Vec<str>> = [[d.clone() for d in set]]
+    for old in r.sets {
+        if next.len() == RECENT_MAX { break }
+        if std.text.join(old, "\t") != key { next.push([d.clone() for d in old]) }
+    }
+    r.sets = next
+}
+
+/// The directory wtdu-gui keeps its state in: empty when the environment names no home.
+pub fn state_dir(os: str, home: str, xdg_state: str, local_app_data: str) -> str {
+    if os == "windows" {
+        return if local_app_data.len() > 0 { "$local_app_data\\wtdu" } else { "" }
+    }
+    if os == "macos" {
+        return if home.len() > 0 { "$home/Library/Application Support/wtdu" } else { "" }
+    }
+    // The XDG specification says to ignore a relative path.
+    if xdg_state.starts_with("/") { return "$xdg_state/wtdu" }
+    if home.len() > 0 { "$home/.local/state/wtdu" } else { "" }
+}
+
+/// Reads the saved sets; a missing or damaged file gives none.
+pub fn load_recents(dir: str) -> Recents needs { std.sys.Fs } {
+    if dir.len() == 0 { return Recents {} }
+    try {
+        let real = std.sys.Fs.resolve("$dir/recent")?
+        parse_recents(std.sys.Fs.read_text(real)?)
+    } catch {
+        std.sys.IoError { .. } => Recents {}
+        std.Malformed { .. } => Recents {}
+    }
+}
+
+/// Saves the sets; failing to is not worth telling anyone.
+pub fn save_recents(dir: str, r: Recents) -> bool needs { std.sys.Fs } {
+    if dir.len() == 0 { return false }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write_atomic("$dir/recent", std.bytes.of_str(r.render()).view_of())?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

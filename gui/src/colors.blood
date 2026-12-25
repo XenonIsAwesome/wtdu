@@ -1,0 +1,108 @@
+namespace wtdu.gui
+
+/// How many extensions get a color of their own.
+pub const COLORS: u64 = 12
+
+/// The lowercased extension of a file name; empty for none and for dot files.
+pub fn extension(name: str) -> str {
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' {
+            if i + 1 == name.len() { return "" }
+            return wtdu.lower(name[i + 1..].clone())
+        }
+    }
+    ""
+}
+
+/// Bytes per extension over every measured file, and which extensions hold the color slots.
+pub struct Palette {
+    pub bytes: Map<str, u64> = []
+    /// Slot to extension; empty strings are free slots.
+    pub slots: Vec<str> = []
+}
+
+pub fn Palette.add(mut p: Palette, tree: wtdu.FileTree) {
+    let local: Map<str, u64> = []
+    for i in 0..tree.len() {
+        let n = tree.nodes[i]
+        if n.flags & wtdu.NODE_DIR != 0 || n.size == 0 { continue }
+        let ext = extension(tree.name(i.to_u32()))
+        if ext.len() == 0 { continue }
+        if local.lookup(ext) is .Some(v) { local.insert(ext.clone(), v + n.size) } else { local.insert(ext.clone(), n.size) }
+    }
+    for (ext, size) in local.entries() {
+        let had = if p.bytes.lookup(ext) is .Some(v) { v } else { 0u64 }
+        p.bytes.insert(ext.clone(), had + size)
+    }
+    p.assign()
+}
+
+/// Gives the slots to the extensions with the most bytes. One that stays among them keeps its
+/// slot, so colors do not jump around while sizes arrive.
+pub fn Palette.assign(mut p: Palette) {
+    let all: Vec<(str, u64)> = []
+    for (ext, size) in p.bytes.entries() { all.push((ext.clone(), size)) }
+    all.sort_by { (a: (str, u64), b: (str, u64)) -> Ordering =>
+        let by = b.1.cmp(a.1)
+        if by != .Equal { by } else { wtdu.cmp_str(a.0, b.0) }
+    }
+    let top: Set<str> = []
+    let n = if all.len() < COLORS { all.len() } else { COLORS }
+    for i in 0..n { top.insert(all[i].0.clone()) }
+    while p.slots.len() < COLORS { p.slots.push("") }
+    let held: Set<str> = []
+    for i in 0..COLORS {
+        if p.slots[i].len() > 0 && !top.contains(p.slots[i]) { p.slots[i] = "" }
+        if p.slots[i].len() > 0 { held.insert(p.slots[i].clone()) }
+    }
+    let at = 0u64
+    for i in 0..n {
+        if held.contains(all[i].0) { continue }
+        while at < COLORS && p.slots[at].len() > 0 { at += 1 }
+        if at == COLORS { break }
+        p.slots[at] = all[i].0.clone()
+    }
+}
+
+/// The color slot of a file name, or `.None` for grey.
+pub fn Palette.slot(p: Palette, name: str) -> Option<u64> {
+    let ext = extension(name)
+    if ext.len() == 0 { return .None }
+    for i in 0..p.slots.len() {
+        if p.slots[i] == ext { return .Some(i) }
+    }
+    .None
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> ui.Color { ui.Color.srgb(r, g, b, 1.0) }
+
+/// The file colors. All are light enough for near-black text.
+pub fn slot_color(i: u64) -> ui.Color {
+    match i {
+        0 => rgb(110, 168, 254)
+        1 => rgb(255, 184, 77)
+        2 => rgb(105, 210, 120)
+        3 => rgb(214, 143, 255)
+        4 => rgb(255, 130, 130)
+        5 => rgb(80, 214, 208)
+        6 => rgb(245, 221, 92)
+        7 => rgb(255, 143, 199)
+        8 => rgb(165, 214, 83)
+        9 => rgb(150, 156, 255)
+        10 => rgb(232, 168, 124)
+        _ => rgb(127, 205, 255)
+    }
+}
+
+pub fn grey() -> ui.Color { rgb(154, 160, 168) }
+pub fn accent() -> ui.Color { rgb(220, 31, 58) }
+pub fn ink() -> ui.Color { rgb(14, 15, 18) }
+pub fn text_color() -> ui.Color { rgb(230, 232, 236) }
+pub fn muted() -> ui.Color { rgb(150, 156, 166) }
+pub fn background() -> ui.Color { rgb(20, 21, 25) }
+pub fn surface() -> ui.Color { rgb(29, 31, 37) }
+pub fn surface_high() -> ui.Color { rgb(43, 46, 54) }
+pub fn line_color() -> ui.Color { rgb(70, 74, 86) }
+pub fn warning() -> ui.Color { rgb(255, 196, 0) }

@@ -283,8 +283,9 @@ pub fn State.rebuild(mut s: State) {
     s.cells_stale = true
     s.hover = .None
     s.sel = if s.selected.len() == 0 { .None } else { s.model.find(s.trees, s.selected, s.setup.sep) }
-    // A zoomed item that is gone gives way to the nearest one still there.
-    while s.zoom.len() > 0 && s.model.find(s.trees, s.zoom, s.setup.sep) is .None {
+    // A zoomed item that is gone gives way to the nearest one still there. While a scan is under
+    // way it may only not have arrived yet.
+    while !s.scanning() && s.zoom.len() > 0 && s.model.find(s.trees, s.zoom, s.setup.sep) is .None {
         s.zoom = fallback_zoom(s.zoom, s.setup.sep)
     }
 }
@@ -323,7 +324,7 @@ pub fn State.build_rows(mut s: State) {
     if s.model.nodes.len() > 0 { s.add_rows(node_ref(0), 0, mut out) }
     s.rows = out
     s.rows_stale = false
-    if s.sel is .None && s.selected.len() > 0 && s.rows.len() > 0 {
+    if !s.scanning() && s.sel is .None && s.selected.len() > 0 && s.rows.len() > 0 {
         let at = if s.fallback_row < s.rows.len() { s.fallback_row } else { s.rows.len() - 1 }
         s.select(s.rows[at].r)
     }

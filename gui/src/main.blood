@@ -147,6 +147,8 @@ priv fn run() -> u8 needs {
         state.message_box(.Error, "git was not found", ["wtdu needs git on the PATH. Install git, then start wtdu again."])
     } else if roots.len() > 0 {
         state.begin_scan(roots)
+        // Folders given on the command line are recent ones too.
+        let _ = save_recents(state_path, state.recents)
     } else {
         state.focus_path = true
     }

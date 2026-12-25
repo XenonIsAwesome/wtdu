@@ -244,6 +244,16 @@ test "platform: paths travel as arguments, never in a shell string" {
     assert terminal_launches("windows", "", dir)[0].program == "wt.exe"
 }
 
+test "platform: macOS only reveals what could be a bundle" {
+    for dir in ["/s/build/Foo.app", "/s/x/Thing.prefPane"] {
+        let l = file_manager_launch("macos", dir)
+        assert l.args.len() == 2 && l.args[0] == "-R" && l.args[1] == dir
+    }
+    for dir in ["/s/work/api", "/s/.config", "/s/v1.2/src"] {
+        assert file_manager_launch("macos", dir).args.len() == 1
+    }
+}
+
 test "arguments: the flags of wtdu without the printing ones" {
     try {
         let o = parse_gui_args(["-e", "dist", "--missing", "-j", "4", "a", "b"])?

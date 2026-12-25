@@ -37,9 +37,20 @@ pub fn terminal_launches(os: str, terminal_env: str, dir: str) -> Vec<Launch> {
     out
 }
 
-/// Opens a directory in the file manager. Only ever given directories: nothing is run.
+/// Whether macOS might take this directory for a bundle (`Foo.app` and the like), which `open`
+/// would start instead of showing. Bundles are named by an extension.
+priv fn may_be_bundle(dir: str) -> bool {
+    let name = base_name(dir.clone(), "/")
+    name.len() > 1 && name[1..].contains(".")
+}
+
+/// Opens a directory in the file manager. Only ever given directories: nothing is run. On macOS
+/// one that could be a bundle is only revealed in its parent folder.
 pub fn file_manager_launch(os: str, dir: str) -> Launch {
-    if os == "macos" { return launch("/usr/bin/open", [dir.clone()], dir) }
+    if os == "macos" {
+        if may_be_bundle(dir) { return launch("/usr/bin/open", ["-R", dir.clone()], dir) }
+        return launch("/usr/bin/open", [dir.clone()], dir)
+    }
     if os == "windows" { return launch("explorer.exe", [dir.clone()], dir) }
     launch("xdg-open", [dir.clone()], dir)
 }

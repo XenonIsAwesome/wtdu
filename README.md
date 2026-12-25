@@ -180,6 +180,9 @@ Every action has a button and a key:
 Removal works as in the terminal: only `git worktree remove`, one question first, one more for each
 force, and Cancel is the default.
 
+With around a million files, a search or a relayout can take a few hundred milliseconds. On
+macOS, "Open folder" on a folder that could be an app bundle shows it in its parent folder.
+
 Folder and project sizes count the worktrees in them, not other files. The only thing the app saves
 is the list of recently scanned folders, in `~/.local/state/wtdu`
 (`~/Library/Application Support/wtdu` on macOS, `%LOCALAPPDATA%\wtdu` on Windows).

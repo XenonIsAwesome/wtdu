@@ -322,6 +322,22 @@ test "ui: a rescan keeps selection and zoom, and results fill in as they come" {
         let r = rig(1200.0, 800.0)
         let s = sample_state()
         settle(mut r, mut s)
+        choose(mut s, "w:/s/work/api-feature")
+        key(mut r, mut s, .Enter)
+        assert s.zoom == "w:/s/work/api-feature"
+        // The same folder again: both stay while the results come back in.
+        s.begin_scan(["/s"])
+        settle(mut r, mut s)
+        assert s.selected == "w:/s/work/api-feature" && s.zoom == "w:/s/work/api-feature"
+        s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/work/api", "/s/work/api") })
+        settle(mut r, mut s)
+        assert s.selected == "w:/s/work/api-feature" && s.zoom == "w:/s/work/api-feature"
+        s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/work/api-feature", "/s/work/api") })
+        s.apply(.Finished { scan: s.scan })
+        settle(mut r, mut s)
+        assert s.selected == "w:/s/work/api-feature" && s.sel is .Some(_) && s.zoom == "w:/s/work/api-feature"
+        s.zoom = ""
+        s.selected = ""
         s.begin_scan(["/s"])
         settle(mut r, mut s)
         assert s.rows.len() == 1 && s.cells.len() == 0 && s.scanning()
@@ -407,6 +423,12 @@ priv fn lint_at(vw: f32, vh: f32) needs { std.test.Asserts } {
     s.chosen = ["/x/y"]
     settle(mut r, mut s)
     lint(r, "folders $vw")
+    // As full as it gets: ten recent sets, suggestions and chosen folders.
+    for i in 0..RECENT_MAX { s.recents.add(["/recent/number$i"]) }
+    s.suggestions = ["/a/1", "/a/2", "/a/3", "/a/4", "/a/5", "/a/6"]
+    s.chosen = ["/x/y", "/x/z"]
+    settle(mut r, mut s)
+    lint(r, "full folders $vw")
 }
 
 priv fn lint(r: Rig, what: str) needs { std.test.Asserts } {

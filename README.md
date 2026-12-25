@@ -142,6 +142,10 @@ Changed:
 Install [Blood](https://github.com/anomalyco/blood) 0.0.23 (and Clang 16+), then:
 
 ```bash
+blood pkg fetch
+```
+
+```bash
 blood test
 ```
 

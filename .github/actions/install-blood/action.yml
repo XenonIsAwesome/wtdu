@@ -32,3 +32,6 @@ runs:
     - name: Version
       shell: bash
       run: blood --version
+    - name: Fetch locked packages
+      shell: bash
+      run: blood pkg fetch

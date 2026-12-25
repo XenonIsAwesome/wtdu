@@ -76,8 +76,36 @@ jobs:
           name: release-assets
           path: dist/*
           if-no-files-found: error
+      - name: Write the install instructions
+        run: |
+          set -euo pipefail
+          # Pin the script and the version to this tag, so a pre-release installs itself.
+          tag=$GITHUB_REF_NAME
+          raw=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag
+          cat > notes.md <<NOTES
+          ## Install
+
+          **Linux** (x86-64, ARM64)
+
+          \`\`\`bash
+          curl -fsSL $raw/install.sh | WTDU_VERSION=${tag#v} sh
+          \`\`\`
+
+          **macOS** (Apple silicon)
+
+          \`\`\`bash
+          curl -fsSL $raw/install.sh | WTDU_VERSION=${tag#v} sh
+          \`\`\`
+
+          **Windows** (x86-64, ARM64), in PowerShell
+
+          \`\`\`powershell
+          \$env:WTDU_VERSION='${tag#v}'; irm $raw/install.ps1 | iex
+          \`\`\`
+          NOTES
+          cat notes.md
       - name: Publish
         if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ${PRERELEASE:-} dist/*
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md --generate-notes ${PRERELEASE:-} dist/*

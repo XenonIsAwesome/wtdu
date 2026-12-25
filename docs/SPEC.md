@@ -306,7 +306,8 @@ deviation and the minimum glibc version in the README and the PR.
 - **REL-4** Each published archive was smoke-tested on its platform by the pull request run, which
   also verifies the Linux binaries are statically linked (unless the musl fallback applies).
 - **REL-5** The publish job succeeds without the Windows aarch64 artifact and fails if any of the
-  other four is missing. It publishes the release immediately, with generated notes.
+  other four is missing. It publishes the release immediately, with notes giving the install commands for Linux,
+  macOS and Windows, followed by generated notes.
 - **REL-6** Do not push any tag. The user pushes `v0.1.0`.
 
 ## 10. Documentation

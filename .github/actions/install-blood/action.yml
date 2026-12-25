@@ -7,8 +7,9 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y musl-dev
+        sudo=$(command -v sudo || true)
+        $sudo apt-get update
+        $sudo apt-get install -y musl-dev
     - name: Install Blood (Linux, macOS)
       if: runner.os != 'Windows'
       shell: bash

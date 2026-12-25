@@ -39,9 +39,9 @@ jobs:
           if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
           # The default Windows temp path uses 8.3 short names, which git spells differently.
           if [ "$RUNNER_OS" = Windows ]; then export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"; fi
-          blood check
-          blood lint
-          blood test
+          blood check wtdu
+          blood lint wtdu
+          blood test wtdu
       - name: Parity with the Python script
         if: runner.os != 'Windows'
         shell: bash
@@ -50,8 +50,55 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
-          blood build --release -o "$RUNNER_TEMP/wtdu"
+          blood build --release -o "$RUNNER_TEMP/wtdu" wtdu.main
           tests/parity.sh "$RUNNER_TEMP/wtdu"
+
+  # The window's tests, on each system it must work on. The Linux run also draws the screenshots
+  # (with Mesa's software Vulkan) and keeps them.
+  test-gui:
+    name: test wtdu-gui ${{ matrix.suffix }}
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suffix: linux-x86_64, runner: ubuntu-24.04, cpu: "", experimental: false }
+          - { suffix: linux-aarch64, runner: ubuntu-24.04-arm, cpu: generic, experimental: false }
+          - { suffix: windows-x86_64, runner: windows-2025, cpu: x86-64, experimental: true }
+          - { suffix: macos-arm64, runner: macos-15, cpu: "", experimental: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Window libraries and clang
+        if: runner.os == 'Linux'
+        run: scripts/linux-gui-deps.sh
+      - uses: ./.github/actions/install-blood
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+      - name: Check, lint, test
+        shell: bash
+        env:
+          CPU: ${{ matrix.cpu }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CPU" ]; then export BLOOD_CPU="$CPU"; fi
+          if [ "$RUNNER_OS" = Windows ]; then export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            WTDU_DEV_RPATH=1 scripts/fetch-wgpu.sh "$SUFFIX" "$RUNNER_TEMP/wgpu"
+            export BLOOD_CC="$RUNNER_TEMP/wgpu/bin/cc"
+            export WTDU_SHOTS="$GITHUB_WORKSPACE/screenshots"
+          fi
+          blood check wtdu.gui
+          blood lint wtdu.gui
+          blood test wtdu.gui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'Linux'
+        with:
+          name: screenshots-${{ matrix.suffix }}
+          path: screenshots/*.png
+          if-no-files-found: error
 
   # Windows aarch64 has no Blood compiler: build.yml cross-compiles it and smoke-tests it on a
   # Windows ARM runner, both allowed to fail.

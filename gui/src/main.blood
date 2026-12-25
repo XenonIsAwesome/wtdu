@@ -8,6 +8,16 @@ pub fn main() -> u8 {
 
 priv fn warn(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
+/// Prints to stdout and gives the exit status.
+priv fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str("$text\n").view_of())?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
 pub fn usage_line() -> str {
     "usage: wtdu-gui [-h] [--version] [-j N] [-e NAME] [--no-default-excludes] [-f REGEX] [--no-bare] [--missing] [--locked] [--linked] [dirs ...]"
 }
@@ -82,12 +92,10 @@ priv fn run() -> u8 needs {
         }
     }
     if options.help {
-        warn(help_text())
-        return 0
+        return emit(help_text())
     }
     if options.version {
-        warn("wtdu-gui ${wtdu.version_text(wtdu.arch_name())}".replace("wtdu-gui wtdu ", "wtdu-gui "))
-        return 0
+        return emit("wtdu-gui ${wtdu.version_text(wtdu.arch_name())}".replace("wtdu-gui wtdu ", "wtdu-gui ").trim_end())
     }
 
     let home = wtdu.home_dir()

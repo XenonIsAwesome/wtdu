@@ -8,6 +8,7 @@
 #   WTDU_INSTALL_DIR      where to put the binary (default: ~/.local/bin; /usr/local/bin as root)
 #   WTDU_NO_MODIFY_PATH   set to leave shell startup files alone
 #   WTDU_BASE_URL         releases URL, for mirrors and tests
+#   WTDU_GUI              1 also installs the graphical app (wtdu-gui), 0 does not; unset: ask
 set -eu
 
 say() { printf '%s\n' "$*"; }
@@ -101,6 +102,109 @@ add_to_path() {
     say "Open a new terminal, or run: $line"
 }
 
+# Whether to install the graphical app too. Under `curl | sh` the answer comes from the terminal,
+# and without one there is no question and no app. (WTDU_TTY is for the tests.)
+gui_wanted() {
+    case "${WTDU_GUI:-}" in
+        1 | y | yes) return 0 ;;
+        0 | n | no) return 1 ;;
+    esac
+    tty=${WTDU_TTY:-/dev/tty}
+    (: < "$tty") 2>/dev/null || return 1
+    printf 'Also install the graphical app (wtdu-gui)? [y/N] ' >&2
+    answer=
+    read -r answer < "$tty" || true
+    case "$answer" in
+        y | Y | yes | Yes | YES) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Puts the directory holding the unpacked app where it belongs, replacing an earlier one. A running
+# program keeps the files it has open.
+replace_dir() { # from to
+    mkdir -p "$(dirname "$2")"
+    rm -rf "$2.new" "$2.old"
+    cp -R "$1" "$2.new"
+    if [ -e "$2" ]; then mv "$2" "$2.old"; fi
+    mv "$2.new" "$2"
+    rm -rf "$2.old"
+}
+
+gui_linux() { # unpacked
+    lib=${WTDU_GUI_DIR:-}
+    if [ "$(id -u)" = 0 ]; then
+        lib=${lib:-/usr/local/lib/wtdu-gui}
+        share=/usr/local/share
+    else
+        lib=${lib:-$HOME/.local/lib/wtdu-gui}
+        share=${XDG_DATA_HOME:-$HOME/.local/share}
+    fi
+    replace_dir "$1" "$lib"
+    ln -sf "$lib/wtdu-gui" "$dir/wtdu-gui"
+    mkdir -p "$share/applications" "$share/icons/hicolor/256x256/apps"
+    cp "$lib/wtdu-gui.png" "$share/icons/hicolor/256x256/apps/wtdu-gui.png"
+    sed "s|@PROGRAM@|$lib/wtdu-gui|" "$lib/wtdu-gui.desktop" > "$share/applications/wtdu-gui.desktop"
+}
+
+gui_macos() { # unpacked
+    lib=${WTDU_GUI_DIR:-}
+    if [ "$(id -u)" = 0 ]; then lib=${lib:-/usr/local/lib/wtdu-gui}; else lib=${lib:-$HOME/.local/lib/wtdu-gui}; fi
+    replace_dir "$1" "$lib"
+    ln -sf "$lib/wtdu-gui" "$dir/wtdu-gui"
+    app="$HOME/Applications/wtdu.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$lib/Info.plist" "$app/Contents/Info.plist"
+    cp "$lib/wtdu-gui.icns" "$app/Contents/Resources/wtdu-gui.icns"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$lib/wtdu-gui" > "$app/Contents/MacOS/wtdu-gui"
+    chmod 755 "$app/Contents/MacOS/wtdu-gui"
+}
+
+# Git Bash: the program goes beside wtdu.exe, with a Start menu shortcut.
+gui_windows() { # unpacked
+    cp "$1"/* "$dir/"
+    WTDU_EXE=$(cygpath -w "$dir/wtdu-gui.exe") WTDU_ICON=$(cygpath -w "$dir/wtdu-gui.ico") \
+        powershell.exe -NoProfile -NonInteractive -Command '
+            $menu = if ($env:WTDU_START_MENU) { $env:WTDU_START_MENU } else { [Environment]::GetFolderPath("Programs") }
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu "wtdu.lnk"))
+            $link.TargetPath = $env:WTDU_EXE
+            $link.IconLocation = $env:WTDU_ICON
+            $link.WorkingDirectory = $env:USERPROFILE
+            $link.Save()'
+}
+
+# Runs in a subshell of its own: whatever goes wrong here, the terminal program stays installed.
+install_gui() { # suffix
+    name=$(gui_archive_for "$1")
+    if [ -z "$name" ] && [ "$1" = windows-aarch64 ]; then name=$(gui_archive_for windows-x86_64); fi
+    if [ -z "$name" ]; then
+        say "This release has no graphical app for $1; only wtdu was installed."
+        return 0
+    fi
+    say "Downloading $name"
+    fetch "$from/$name" "$tmp/$name" || die "download failed: $name"
+    verify "$name"
+    mkdir "$tmp/gui"
+    case "$name" in
+        *.zip) unpack_zip "$tmp/$name" "$tmp/gui" ;;
+        *) tar -xzf "$tmp/$name" -C "$tmp/gui" ;;
+    esac
+    case "$1" in
+        linux-*) gui_linux "$tmp/gui" ;;
+        macos-*) gui_macos "$tmp/gui" ;;
+        windows-*) gui_windows "$tmp/gui" ;;
+    esac
+    say "Installed wtdu-gui."
+    if ! "$dir/wtdu-gui" --version >/dev/null 2>&1; then
+        say "Note: wtdu-gui does not start yet. It needs some system libraries; see the README."
+    fi
+}
+
+verify() { # name
+    want=$(awk -v n="$1" '{ f = $2; sub(/^\*/, "", f) } f == n { print $1; exit }' "$tmp/SHA256SUMS.txt")
+    [ "$(sha256_of "$tmp/$1")" = "$want" ] || die "checksum mismatch for $1"
+}
+
 main() {
     base=${WTDU_BASE_URL:-https://github.com/XenonIsAwesome/wtdu/releases}
     if [ -n "${WTDU_VERSION:-}" ]; then
@@ -117,6 +221,9 @@ main() {
     archive_for() {
         awk -v s="-$1." '$2 ~ /^\*?wtdu-/ && index($2, s) { sub(/^\*/, "", $2); print $2; exit }' "$tmp/SHA256SUMS.txt"
     }
+    gui_archive_for() {
+        awk -v s="-$1." '$2 ~ /^\*?wtdu_gui-/ && index($2, s) { sub(/^\*/, "", $2); print $2; exit }' "$tmp/SHA256SUMS.txt"
+    }
     name=$(archive_for "$suffix")
     if [ -z "$name" ] && [ "$suffix" = windows-aarch64 ]; then
         say "No Windows ARM64 build in this release; installing x86-64, which Windows emulates."
@@ -126,8 +233,7 @@ main() {
 
     say "Downloading $name"
     fetch "$from/$name" "$tmp/$name" || die "download failed"
-    want=$(awk -v n="$name" '{ f = $2; sub(/^\*/, "", f) } f == n { print $1; exit }' "$tmp/SHA256SUMS.txt")
-    [ "$(sha256_of "$tmp/$name")" = "$want" ] || die "checksum mismatch for $name"
+    verify "$name"
 
     mkdir "$tmp/out"
     case "$name" in
@@ -152,6 +258,14 @@ main() {
     say "Installed $(printf '%s\n' "$version" | sed -n 1p) to $dir/$exe"
     command -v git >/dev/null 2>&1 || say "Note: wtdu needs git, which is not on your PATH."
     add_to_path "$dir"
+
+    if gui_wanted; then
+        set +e
+        (set -e; install_gui "$suffix")
+        status=$?
+        set -e
+        if [ "$status" != 0 ]; then say "The graphical app was not installed; wtdu was."; fi
+    fi
 }
 
 # Everything runs from here, so a partly downloaded script does nothing.

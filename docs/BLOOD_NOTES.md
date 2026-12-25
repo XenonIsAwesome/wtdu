@@ -1,7 +1,7 @@
 # Blood 0.0.23 notes
 
 Gaps and surprises met while porting, with what wtdu does about them. No FFI declarations were
-needed.
+needed for `wtdu`; `wtdu-gui` declares none of its own either.
 
 | Gap or surprise | What wtdu does |
 |---|---|
@@ -15,6 +15,14 @@ needed.
 | `setup-blood` supports only macOS arm64 and Linux x86-64. | CI runs Blood's `install.sh` / `install.ps1` (`.github/actions/install-blood`). |
 | No compiler release for Windows ARM64. | Cross-compiled on x86-64 Windows, smoke-tested on an ARM runner. |
 | `std.r#test.TempDir` is linear, so `?` after `new()` is refused. | Tests `defer` its `close_quiet`. |
+| `ui` on Linux names its system libraries with inline assembly (`.deplibs`), but Blood passes `-fno-gnu-inline-asm` for fetched packages, so nothing links. | The compiler wrapper from `scripts/fetch-wgpu.sh` turns that flag around and links with lld. |
+| Blood looks for native headers only in a few places; `CPATH` is cleared. | The wrapper is written to `DIR/bin/cc` beside `DIR/include`. |
+| `ui` scroll areas cannot be scrolled from the program, and there is no virtualized tree. | The list paints only the rows in view and keeps its own scroll position, so that selecting a square can scroll to its row. Painted rows have no accessibility nodes. |
+| All text of a `ui` node draws above all its rectangles, and clipping is to the node. | The list header and rows are separate nodes, and text is shortened to fit by measuring it. |
+| A right mouse button does not reach `v.on_input`. | Every action has a button and a key; there is no context menu. |
+| `std.sys.Env` has no `set_var`, and a program cannot extend `PATH` for its children. | On macOS the app passes git's Homebrew location to the shared code in an environment map entry. |
+| Stored closures cannot capture, and parent namespace items must be written in full. | Callbacks are passed straight into calls; the GUI writes `wtdu.X`. |
+| A package needs `ffi: Ffi {}` to use `std.os.Libc`. | `gui/package.blood` declares it, with no sources. |
 
 Blood's lint treats an empty `catch` arm as a finding; arms state what happens instead
 (`continue`, `return`).

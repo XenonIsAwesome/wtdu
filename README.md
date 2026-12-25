@@ -110,6 +110,99 @@ wtdu removes worktrees only with `git worktree remove`; it never deletes files i
 main checkouts and bare repositories. It asks before removing, and asks again for each `-f`
 (uncommitted changes) or `-f -f` (locked worktree).
 
+## The graphical app: wtdu-gui
+
+`wtdu-gui` is the same tool as a desktop window in the manner of WinDirStat: a tree list above and a
+treemap below, where every file in every worktree is a rectangle as large as the space it takes.
+
+![The window: tree list, treemap and details](docs/screenshots/main.png)
+
+| Zoomed into a worktree | Removing one | Choosing folders |
+|---|---|---|
+| ![Zoomed](docs/screenshots/zoomed.png) | ![Removal](docs/screenshots/remove.png) | ![Folders](docs/screenshots/folders.png) |
+
+### Installing it
+
+The install scripts ask, after installing `wtdu`, whether to install the app too
+(`Also install the graphical app (wtdu-gui)? [y/N]`). `WTDU_GUI=1` or `WTDU_GUI=0` answers in
+advance; with no terminal to ask on, nothing but `wtdu` is installed.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/XenonIsAwesome/wtdu/main/install.sh | WTDU_GUI=1 sh
+```
+
+It goes to `~/.local/lib/wtdu-gui` (`/usr/local/lib/wtdu-gui` as root) with a `wtdu-gui` link next
+to `wtdu`, plus a menu entry on Linux and `~/Applications/wtdu.app` on macOS. On Windows it sits
+beside `wtdu.exe`, with a Start menu shortcut. Running the script again updates it.
+
+| Platform | State |
+|---|---|
+| Linux x86-64, ARM64 | Supported; Ubuntu 22.04 or a distribution as new |
+| macOS, Apple silicon | Supported |
+| Windows x86-64, ARM64 | Experimental; a release may not have it (see [docs/BLOOD_NOTES.md](docs/BLOOD_NOTES.md)) |
+
+It needs `git`, and on Linux a Vulkan driver and a few system libraries. On Ubuntu and Debian:
+
+```bash
+sudo apt-get install git libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers
+```
+
+`libwgpu_native.so` comes in the archive and is found next to the program.
+
+### Using it
+
+```bash
+wtdu-gui              # choose folders in the window; recent choices are remembered
+wtdu-gui ~/code       # scan at once
+```
+
+It takes wtdu's scan and filter flags (`-e`, `--no-default-excludes`, `-f`, `--no-bare`,
+`--missing`, `--locked`, `--linked`, `-j`, `-h`, `--version`), not `-o`, `--json` or `--bench`.
+
+Click to select, in the list or the treemap; double-click a folder, project or worktree to zoom in.
+Every action has a button and a key:
+
+| Key | Action |
+|---|---|
+| Up/Down, `j`/`k`; PgUp/PgDn; Home/End | Move; page; ends |
+| Right/Left | Expand, collapse |
+| Enter; Backspace | Zoom in; zoom out |
+| `s` / `o` / `p` | Sort by size / path / repository (again to reverse) |
+| `/`, `?`, `n`, `N` | Search names and paths, including files |
+| `f`; `B` `!` `L` `*`; `F` | Filter; toggles; clear all |
+| Space / `u` | Mark / clear marks |
+| `d`, Delete | Remove the marked worktrees, or the selected one |
+| `b`; `e`; `c` | Open a terminal; open the file manager; copy the path |
+| `r`; `O` | Rescan; choose folders |
+| `h`, F1; `q` | Help; quit |
+
+Removal works as in the terminal: only `git worktree remove`, one question first, one more for each
+force, and Cancel is the default.
+
+Folder and project sizes count the worktrees in them, not other files. The only thing the app saves
+is the list of recently scanned folders, in `~/.local/state/wtdu`
+(`~/Library/Application Support/wtdu` on macOS, `%LOCALAPPDATA%\wtdu` on Windows).
+
+### Uninstalling it
+
+Linux (as root, the same under `/usr/local`):
+
+```bash
+rm -r ~/.local/lib/wtdu-gui ~/.local/bin/wtdu-gui ~/.local/share/applications/wtdu-gui.desktop ~/.local/share/icons/hicolor/256x256/apps/wtdu-gui.png
+```
+
+macOS:
+
+```bash
+rm -r ~/.local/lib/wtdu-gui ~/.local/bin/wtdu-gui ~/Applications/wtdu.app
+```
+
+Windows (PowerShell):
+
+```powershell
+Remove-Item "$env:LOCALAPPDATA\Programs\wtdu\wtdu-gui*", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\wtdu.lnk"
+```
+
 ## JSON
 
 ```json
@@ -254,18 +347,34 @@ blood pkg fetch
 ```
 
 ```bash
-blood test
+blood test wtdu
 ```
 
 ```bash
-blood build --release -o wtdu
+blood build --release -o wtdu wtdu.main
 ```
 
 For a static Linux binary (needs `musl-dev`):
 
 ```bash
-BLOOD_CPU=generic blood build --release --target x86_64-unknown-linux-musl -o wtdu
+BLOOD_CPU=generic blood build --release --target x86_64-unknown-linux-musl -o wtdu wtdu.main
 ```
+
+The app on Linux also needs Clang 19 and wgpu-native. `scripts/linux-gui-deps.sh` installs the
+system packages (on a CI runner or in a container: it changes the system), and
+`scripts/fetch-wgpu.sh` downloads the pinned wgpu-native and writes the compiler wrapper:
+
+```bash
+scripts/fetch-wgpu.sh linux-x86_64 ~/.local/wgpu-native
+```
+
+```bash
+BLOOD_CC=~/.local/wgpu-native/bin/cc blood build --release -o wtdu-gui wtdu.gui.main
+```
+
+Copy `~/.local/wgpu-native/lib/libwgpu_native.so` next to the program. For `blood test wtdu.gui`,
+fetch with `WTDU_DEV_RPATH=1` so that the tests find the library where it is, and set `WTDU_SHOTS`
+to keep the screenshots. On macOS neither is needed.
 
 `tests/parity.sh ./wtdu` compares the output with the script's (Linux and macOS, needs `python3`).
 

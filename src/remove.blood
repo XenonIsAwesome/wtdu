@@ -8,7 +8,6 @@ pub struct Target {
     pub bare: bool
     pub locked: bool
     pub lock_reason: str
-    pub missing: bool
 }
 
 pub fn target_of(w: Worktree) -> Target {
@@ -19,7 +18,6 @@ pub fn target_of(w: Worktree) -> Target {
         bare: w.bare
         locked: w.locked
         lock_reason: w.lock_reason.clone()
-        missing: w.missing
     }
 }
 
@@ -35,11 +33,11 @@ pub enum Attempt {
 }
 
 /// Runs `git worktree remove` with `force` `-f` flags and says what to do next.
-pub fn attempt_removal(env: Vec<str>, t: Target, force: u64) -> Attempt needs { std.sys.Process } {
+pub fn attempt_removal(env: Vec<str>, t: Target, force: u64) -> Attempt needs { std.sys.Fs, std.sys.Process } {
     if t.main || t.bare { return .Failed { output: [REFUSAL.clone()] } }
-    // Fix stale links first (e.g. the main repo was moved), else removal fails with
-    // "validation failed ... is not a .git file".
-    if force == 0 && !t.missing {
+    // Fix stale links first (e.g. the main repo was moved, or `.git` was deleted), else removal
+    // fails with "validation failed". A prunable worktree can still have its directory.
+    if force == 0 && is_dir(t.path) {
         let _ = run_git(env, ["worktree", "repair", t.path.clone()], t.repo, 0)
     }
     let args: Vec<str> = ["worktree", "remove"]

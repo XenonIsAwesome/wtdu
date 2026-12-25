@@ -11,7 +11,7 @@ priv fn selected_path(app: App) -> str {
     app.board.wts[rows[app.selected(rows)]].path.clone()
 }
 
-priv fn key(mut app: App, code: u32) needs { std.sys.Process } { let _ = app.press(code, 0u8) }
+priv fn key(mut app: App, code: u32) needs { std.sys.Fs, std.sys.Process } { let _ = app.press(code, 0u8) }
 
 test "tui: rows, flags, bars and the footer" {
     let app = sample_app()
@@ -222,5 +222,21 @@ test "tui: pasting fills a prompt and does nothing elsewhere" {
         assert app.screen == .FilterInput && app.input == "a-wt"
         app.paste("\nignored")
         assert app.screen == .List && app.rows().len() == 2
+    }
+}
+
+test "tui: only a plain y confirms a removal" {
+    provide { std.sys.Host, std.os.Libc } {
+        for mods in [terminal.MOD_CTRL, terminal.MOD_ALT] {
+            let app = sample_app()
+            app.type_keys("jd")
+            assert app.screen == .ConfirmRemove
+            let _ = app.press('y', mods)
+            assert app.screen == .List
+            app.type_keys("d")
+            app.screen = .ConfirmForce
+            let _ = app.press('y', mods)
+            assert app.removal.skipped == 1
+        }
     }
 }

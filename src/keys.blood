@@ -2,7 +2,7 @@ namespace wtdu
 
 /// Handles one key press. `code` is what the key types (or a `terminal.KEY_*`), `mods` the
 /// `terminal.MOD_*` bits.
-pub fn App.press(mut a: App, code: u32, mods: u8) -> Effect needs { std.sys.Process } {
+pub fn App.press(mut a: App, code: u32, mods: u8) -> Effect needs { std.sys.Fs, std.sys.Process } {
     let ctrl = (mods & terminal.MOD_CTRL) != 0
     if ctrl && (code == 'c' || code == 'C') { return .Quit }
     if a.overflow && a.is_boxed() && scroll_box(mut a, code) { return .None }
@@ -17,11 +17,11 @@ pub fn App.press(mut a: App, code: u32, mods: u8) -> Effect needs { std.sys.Proc
             .None
         }
         .ConfirmRemove => {
-            if code == 'y' || code == 'Y' { advance_removal(mut a) } else { a.screen = .List }
+            if is_yes(code, mods) { advance_removal(mut a) } else { a.screen = .List }
             .None
         }
         .ConfirmForce => {
-            force_key(mut a, code)
+            force_key(mut a, code, mods)
             .None
         }
         .RemoveError => {
@@ -354,7 +354,7 @@ priv fn forget(mut a: App, path: str) {
 }
 
 /// Removes queued targets until one needs an answer, or the queue is done.
-priv fn advance_removal(mut a: App) needs { std.sys.Process } {
+priv fn advance_removal(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     loop {
         if a.removal.at >= a.removal.queue.len() {
             finish_removal(mut a)
@@ -369,7 +369,6 @@ priv fn advance_removal(mut a: App) needs { std.sys.Process } {
             bare: a.removal.queue[at].bare
             locked: a.removal.queue[at].locked
             lock_reason: a.removal.queue[at].lock_reason.clone()
-            missing: a.removal.queue[at].missing
         }
         match move attempt_removal(a.env, target, force) {
             .Removed => {
@@ -400,8 +399,13 @@ priv fn advance_removal(mut a: App) needs { std.sys.Process } {
     }
 }
 
-priv fn force_key(mut a: App, code: u32) needs { std.sys.Process } {
-    if code == 'y' || code == 'Y' {
+/// Only a plain `y` or `Y` confirms a removal: Ctrl-Y and Alt-Y are not it.
+priv fn is_yes(code: u32, mods: u8) -> bool {
+    (code == 'y' || code == 'Y') && mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER) == 0
+}
+
+priv fn force_key(mut a: App, code: u32, mods: u8) needs { std.sys.Fs, std.sys.Process } {
+    if is_yes(code, mods) {
         advance_removal(mut a)
         return
     }

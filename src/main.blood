@@ -238,7 +238,7 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
 }
 
 /// Applies one terminal event to the app; a paste points into the input bytes `rx`.
-pub fn handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect needs { std.sys.Process } {
+pub fn handle_event(mut a: App, ev: terminal.Event, rx: [u8]) -> Effect needs { std.sys.Fs, std.sys.Process } {
     if ev is .Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return .None }
         return a.press(code, mods)

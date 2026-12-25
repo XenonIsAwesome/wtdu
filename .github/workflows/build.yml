@@ -23,6 +23,10 @@ jobs:
           - { suffix: macos-arm64, runner: macos-15, target: macos-arm64, cpu: "", experimental: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pull request's own head, not its merge with the base: release.yml publishes these
+          # archives only for a tag with exactly these files.
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: ./.github/actions/install-blood
       - name: MSVC environment
         if: runner.os == 'Windows'

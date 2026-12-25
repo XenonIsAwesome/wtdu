@@ -178,3 +178,18 @@ test "multi-select: Esc at a force prompt aborts the rest" {
         assert app.marks.len() == 0
     }
 }
+
+test "removal: a worktree whose .git file is gone is repaired and removed" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, terminal.TermWakeSys } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = removal_fixture(root)?
+        std.sys.Fs.rename(f.path("scan/clean/.git"), f.path("moved-aside"))?
+        let app = app_of(f.scan(), f.env, f.root)
+        app.go(f, "scan/clean")
+        app.type_keys("dy")
+        while app.screen == .ConfirmForce { app.type_keys("y") }
+        assert app.screen == .List && !exists(f, "scan/clean")
+    }
+}

@@ -78,7 +78,7 @@ pub fn app_of(move board: Board, env: Vec<str>, home: str) -> App {
     App { board, filters: Filters {}, env: env.clone(), roots_label: "~", home: home.clone(), sep: path_sep() }
 }
 
-pub fn App.type_keys(mut a: App, keys: str) needs { std.sys.Process } {
+pub fn App.type_keys(mut a: App, keys: str) needs { std.sys.Fs, std.sys.Process } {
     // Test keys are ASCII.
     for i in 0..keys.len() { let _ = a.press(keys.byte(i).to_u32(), 0u8) }
 }

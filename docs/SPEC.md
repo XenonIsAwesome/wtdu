@@ -295,7 +295,8 @@ deviation and the minimum glibc version in the README and the PR.
 - **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run without
   publishing. It neither builds nor smoke-tests: it takes the archives of the successful pull
   request run for the same source, and fails if the tagged files differ from what that run built.
-- **REL-2** Fail if the tag does not match the version the program reports.
+- **REL-2** Fail if the tag does not match the version the program reports. A tag `v<version>-<text>`
+  matches too, and publishes a pre-release for testing.
 - **REL-3** Assets: `wtdu-<version>-<suffix>.tar.gz` (`.zip` on Windows), each holding the binary,
   `README.md` and `LICENSE`, plus `SHA256SUMS.txt`.
 - **REL-4** Each published archive was smoke-tested on its platform by the pull request run, which

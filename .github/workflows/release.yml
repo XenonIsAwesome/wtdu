@@ -1,6 +1,6 @@
 name: release
 
-# A tag `vX.Y.Z` publishes a release. It builds nothing: it takes the archives that the pull
+# A tag `vX.Y.Z` publishes a release, and `vX.Y.Z-<anything>` a pre-release for testing. It builds nothing: it takes the archives that the pull
 # request's CI built and smoke-tested from the same source. Running it by hand is a dry run.
 on:
   push:
@@ -56,9 +56,15 @@ jobs:
           tar -xzf dist/wtdu-*-linux-x86_64.tar.gz -C check
           reported=$(check/wtdu --version)
           version=${reported#wtdu }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::tag $GITHUB_REF_NAME does not match the program's version $version"
-            exit 1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            case "$GITHUB_REF_NAME" in
+              "v$version") ;;
+              "v$version"-?*) echo "PRERELEASE=--prerelease" >> "$GITHUB_ENV" ;;
+              *)
+                echo "::error::tag $GITHUB_REF_NAME does not match the program's version $version"
+                exit 1
+                ;;
+            esac
           fi
           for asset in linux-x86_64.tar.gz linux-aarch64.tar.gz windows-x86_64.zip macos-arm64.tar.gz; do
             test -f "dist/wtdu-$version-$asset" || { echo "::error::missing wtdu-$version-$asset"; exit 1; }
@@ -74,4 +80,4 @@ jobs:
         if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes dist/*
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ${PRERELEASE:-} dist/*

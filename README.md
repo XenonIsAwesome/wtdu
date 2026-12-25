@@ -216,7 +216,8 @@ BLOOD_CPU=generic blood build --release --target x86_64-unknown-linux-musl -o wt
 
 ## Releasing
 
-Push a tag `vX.Y.Z` matching `src/version.blood`. The release workflow builds nothing: it publishes
+Push a tag `vX.Y.Z` matching `src/version.blood`. A tag such as `vX.Y.Z-test` publishes a
+pre-release, which the install scripts skip unless `WTDU_VERSION=X.Y.Z-test` asks for it. The release workflow builds nothing: it publishes
 the archives that the pull request's CI built and smoke-tested. So merge a pull request that is up to
 date with `main`, tag the result, and do it within 90 days, while those archives are kept.
 

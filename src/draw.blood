@@ -1,5 +1,12 @@
 namespace wtdu
 
+/// The Blood language's red, `#dc1f3a`.
+priv fn blood() -> tui.Color { tui.Color.hex(0xdc1f3a) }
+
+/// White, the text on a red bar. Bars are drawn reversed, with these two swapped, so that they
+/// stay visible as plain reverse video when colour is off (`NO_COLOR`).
+priv fn white() -> tui.Color { tui.Color.hex(0xffffff) }
+
 pub fn dirty_mark(w: Worktree) -> str {
     if w.missing || w.bare { return " " }
     match w.dirty {
@@ -109,8 +116,8 @@ pub fn draw<Msg>(mut a: App, mut v: tui.View<Msg>) {
     a.scroll_to(page)
     let rows = a.rows()
     v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
-        v.text_untrusted(pad("wtdu $VERSION ~ Press h for help", width), .{ reverse: true, width: .Fill })
-        v.text_untrusted(rule_line(a, width), .{ width: .Fill })
+        v.text_untrusted(pad("wtdu $VERSION ~ Press h for help", width), .{ reverse: true, foreground: blood(), background: white(), width: .Fill })
+        v.text_untrusted(rule_line(a, width), .{ foreground: blood(), width: .Fill })
         draw_list(a, rows, page, width, mut v)
         draw_footer(a, rows, width, mut v)
     }
@@ -139,9 +146,16 @@ priv fn draw_list<Msg>(a: App, rows: Vec<u64>, page: u64, width: u64, mut v: tui
                 let chosen = at == sel
                 let hit = !chosen && found_by_search(a, w)
                 let marked = a.marks.contains(a.board.wts[w].path)
-                let color: tui.Color = if marked { tui.Color.palette(3) } else { tui.Color.default() }
+                let color: tui.Color = if chosen {
+                    blood()
+                } else if marked {
+                    tui.Color.palette(3)
+                } else {
+                    tui.Color.default()
+                }
+                let back: tui.Color = if chosen { white() } else { tui.Color.default() }
                 let line = row_line(a, w, largest)
-                v.text_untrusted(if chosen { pad(line, width) } else { line }, .{ reverse: chosen, bold: hit || marked, foreground: color, width: .Fill })
+                v.text_untrusted(if chosen { pad(line, width) } else { line }, .{ reverse: chosen, bold: hit || marked, foreground: color, background: back, width: .Fill })
             }
         }
     }
@@ -162,13 +176,13 @@ priv fn draw_footer<Msg>(a: App, rows: Vec<u64>, width: u64, mut v: tui.View<Msg
         _ => ""
     }
     if label.len() == 0 {
-        v.text_untrusted(pad(footer_line(a, rows), width), .{ reverse: true, width: .Fill })
+        v.text_untrusted(pad(footer_line(a, rows), width), .{ reverse: true, foreground: blood(), background: white(), width: .Fill })
         return
     }
     // Show the end of a long line, keeping one cell for the cursor.
     let text = "$label${a.input}"
     while text.len() > 0 && cells(text) >= width { text = drop_first(text) }
-    v.text_untrusted("${text}_", .{ width: .Fill })
+    v.text_untrusted("${text}_", .{ foreground: blood(), width: .Fill })
 }
 
 priv fn drop_first(s: str) -> str {
@@ -222,8 +236,8 @@ priv fn draw_box<Msg>(mut a: App, width: u64, height: u64, mut v: tui.View<Msg>)
     let ask = a.screen == .ConfirmRemove || a.screen == .ConfirmForce
     if !(a.screen == .Popup || a.screen == .RemoveError || ask) { return }
     let lines = box_lines(mut a, width, height)
-    v.overlay("popup", tui.Overlay { border: .Single, padding: .x(1), backdrop: false }) { mut v =>
-        v.text_untrusted(" ${a.title} ", .{ bold: true })
+    v.overlay("popup", tui.Overlay { border: .Single, border_color: blood(), padding: .x(1), backdrop: false }) { mut v =>
+        v.text_untrusted(" ${a.title} ", .{ bold: true, foreground: blood() })
         for line in lines { v.text_untrusted(line.clone()) }
     }
 }

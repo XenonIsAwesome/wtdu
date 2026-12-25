@@ -55,6 +55,9 @@ wtdu -o ~/code         # plain text list (also when stdout is not a terminal)
 wtdu --json ~/code     # one JSON object
 ```
 
+The browser is coloured in the Blood language's red, `#dc1f3a` (terminals without true colour get the
+nearest shade; `NO_COLOR` turns colour off).
+
 `wtdu [DIRS...]` scans the current directory by default.
 
 | Flag | Meaning |

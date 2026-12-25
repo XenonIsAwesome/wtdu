@@ -122,6 +122,10 @@ active filter labels in brackets (`no bare`, `missing only`, `locked only`, `lin
 `path: <pattern>`); the list; a reverse-video footer with total size, worktree count, hidden count
 and repo count, replaced by status messages when there are any.
 
+Colour: the Blood language's red, `#dc1f3a`. The title, footer and selected row are white on red; the
+rule, filter and search prompts and popup borders and titles are red. With `NO_COLOR` set, the bars
+are plain reverse video.
+
 Row: `<size> [<10-char # bar relative to the largest>] <flag> <path>  [<branch>]`. The selected row
 is reverse video; rows matching the current search are bold.
 

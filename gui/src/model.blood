@@ -332,7 +332,7 @@ pub fn Model.find(m: Model, trees: Trees, key: str, sep: str) -> Option<Ref> {
     if t == NONE { return .None }
     let at = 0u32
     for part in below(path, m.nodes[best].path, sep).split(sep) {
-        if trees.list[t].child(at, part.clone()) is .Some(c) { at = c } else { return .None }
+        if trees.list[t].child(at, part) is .Some(c) { at = c } else { return .None }
     }
     .Some(Ref { h: best, f: at })
 }

@@ -4,6 +4,8 @@
 # places; DIR/include is on it only when the compiler is in DIR/bin.
 #
 # Usage: scripts/fetch-wgpu.sh linux-x86_64|linux-aarch64 DIR
+#   WTDU_DEV_RPATH=1 also lets what is built find the library in DIR/lib (for `blood test`,
+#                    never for a release build)
 #   WGPU_CLANG   the clang the wrapper runs (default: clang-19 if present, else clang)
 set -eu
 
@@ -38,6 +40,8 @@ fi
 ld=-fuse-ld=lld
 if command -v ld.lld-19 >/dev/null 2>&1; then ld=-fuse-ld=$(command -v ld.lld-19); fi
 # $ORIGIN: the program finds libwgpu_native.so next to itself, with no LD_LIBRARY_PATH.
+dev=
+if [ -n "${WTDU_DEV_RPATH:-}" ]; then dev=-Wl,-rpath,$dir/lib; fi
 mkdir -p "$dir/bin"
 cat > "$dir/bin/cc" <<WRAPPER
 #!/bin/sh
@@ -46,7 +50,7 @@ for a in "\$@"; do
     [ "\$a" != -fno-gnu-inline-asm ] || a=-fgnu-inline-asm
     set -- "\$@" "\$a"
 done
-exec $clang -DUI_LINUX_HAS_WGPU=1 -I"$dir/include" -L"$dir/lib" -Wl,-rpath,'\$ORIGIN' $ld "\$@"
+exec $clang -DUI_LINUX_HAS_WGPU=1 -I"$dir/include" -L"$dir/lib" -Wl,-rpath,'\$ORIGIN' $dev $ld "\$@"
 WRAPPER
 chmod 755 "$dir/bin/cc"
 echo "wgpu-native $VERSION in $dir"

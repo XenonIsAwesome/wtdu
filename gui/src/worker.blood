@@ -61,7 +61,8 @@ priv fn suggest(typed: str, home: str, sep: str) -> Vec<str> needs { std.sys.Fs 
             if e.kind is .Dir { names.push(e.name.clone()) }
         }
     } catch {
-        std.sys.IoError { .. } => {}
+        // A folder that cannot be read suggests nothing.
+        std.sys.IoError { .. } => { return [] }
     }
     suggestions_from(typed, names, sep)
 }

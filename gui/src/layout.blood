@@ -25,7 +25,7 @@ pub struct Cell {
 
 /// Below this side an item is merged into the small-items block.
 pub const MIN_SIDE: f32 = 3.0
-pub const HEADER_H: f32 = 16.0
+pub const HEADER_H: f32 = 18.0
 /// More cells than this are not told apart on any screen.
 pub const MAX_CELLS: u64 = 40000
 
@@ -109,7 +109,7 @@ pub struct Placed {
 }
 
 /// Places sizes (largest first, all positive) in `area`, merging those that would come out
-/// narrower than `MIN_SIDE` into one block.
+/// narrower than `MIN_SIDE` into one block, which is kept wide enough to be seen.
 pub fn place(sizes: Vec<u64>, area: ui.Rect) -> Placed {
     let n = sizes.len()
     let total: f32 = 0.0
@@ -125,7 +125,14 @@ pub fn place(sizes: Vec<u64>, area: ui.Rect) -> Placed {
         for i in 0..kept { values.push(sizes[i].to_f32()) }
         let rest: f32 = 0.0
         for i in kept..n { rest += sizes[i].to_f32() }
-        if kept < n { values.push(rest) }
+        if kept < n {
+            // The block is never thinner than can be seen, even if that overstates it a little:
+            // the alternative is to fold large items into it.
+            let side = if area.w < area.h { area.w } else { area.h }
+            let all = total
+            let floor = 1.5 * MIN_SIDE * side / (area.w * area.h) * all
+            values.push(if rest < floor { floor } else { rest })
+        }
         let rects = squarify(values, area)
         let bad = 0u64
         for i in 0..kept {

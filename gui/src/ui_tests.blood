@@ -1,0 +1,426 @@
+namespace wtdu.gui
+
+/// A window that is only laid out, never shown, to click and type in.
+pub struct Rig {
+    pub w: ui.Scene<Msg>
+    pub sh: ui.FakeShell
+    pub ticks: u64 = 0
+}
+
+pub fn rig(vw: f32, vh: f32) -> Rig {
+    Rig { w: ui.Scene.open<Msg>(4096, vw, vh), sh: ui.FakeShell {} }
+}
+
+/// Does what the window loop does after input: resize, rebuild, draw, move the focus.
+pub fn settle(mut r: Rig, mut s: State) {
+    let size = r.w.vp()
+    let _ = s.resize(size.w, size.h)
+    r.ticks += 1
+    s.sync(r.ticks * RELAYOUT_NS)
+    r.w.invalidate()
+    let _ = r.w.step_with(s, mut r.sh, ui.OutlineText {}, draw)
+    if take_focus(mut s) is .Some(id) {
+        r.w.input_with(mut s, ui.Input.Focus { id }, draw, on)
+        r.w.invalidate()
+        let _ = r.w.step_with(s, mut r.sh, ui.OutlineText {}, draw)
+    }
+}
+
+pub fn key(mut r: Rig, mut s: State, k: ui.KeyIn) {
+    r.w.input_with(mut s, ui.Input.Key { key: k }, draw, on)
+    settle(mut r, mut s)
+}
+
+pub fn char_key(mut r: Rig, mut s: State, c: u32) { key(mut r, mut s, .Char { ch: c }) }
+
+pub fn type_text(mut r: Rig, mut s: State, text: str) {
+    r.w.input_with(mut s, ui.Input.Commit { text: text.clone() }, draw, on)
+    settle(mut r, mut s)
+}
+
+pub fn click(mut r: Rig, mut s: State, x: f32, y: f32) {
+    r.w.input_with(mut s, ui.Input.Move { x, y }, draw, on)
+    r.w.input_with(mut s, ui.Input.Down { x, y }, draw, on)
+    r.w.input_with(mut s, ui.Input.Up { x, y }, draw, on)
+    settle(mut r, mut s)
+}
+
+/// The top of the list's rows and of the treemap in window coordinates.
+fn list_top_y() -> f32 { PAD + 2.0 * BAR_H + 2.0 * GAP }
+
+/// The middle of the row of `key`.
+pub fn row_y(s: State, key: str) -> f32 {
+    list_top_y() + ROW_H + key_row(s, key).to_f32() * ROW_H - s.list_top + ROW_H / 2.0
+}
+
+/// The middle of the label strip (or of the whole cell) of the item called `key`.
+pub fn cell_point(s: State, key: str) -> (f32, f32) needs { std.test.Asserts } {
+    let want = s.model.find(s.trees, key, "/")
+    for c in s.cells {
+        if want == .Some(c.r) && c.kind != .Small {
+            let top = list_top_y() + s.geo().list_h + DIVIDER_H
+            let dy: f32 = if c.kind == .Frame { c.header / 2.0 } else { c.rect.h / 2.0 }
+            return (PAD + c.rect.x + c.rect.w / 2.0, top + c.rect.y + dy)
+        }
+    }
+    std.test.fail_msg("no cell for $key")
+    (0.0, 0.0)
+}
+
+fn took_shell(s: State) -> str {
+    for e in s.effects {
+        if e is .Shell { dir } { return dir.clone() }
+    }
+    ""
+}
+
+test "ui: clicking a row selects it in both panes, and a square expands the list to it" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        click(mut r, mut s, 200.0, row_y(s, "w:/s/work/api-feature"))
+        assert s.selected == "w:/s/work/api-feature"
+        let asked = false
+        for e in s.effects {
+            if e is .Details { .. } { asked = true }
+        }
+        assert asked
+        assert !has_key(s, "f:/s/work/api/src/main.rs")
+        let (x, y) = cell_point(s, "f:/s/work/api/src/main.rs")
+        click(mut r, mut s, x, y)
+        assert s.selected == "f:/s/work/api/src/main.rs"
+        assert has_key(s, "f:/s/work/api/src/main.rs")
+        let at = s.selected_row()
+        assert at != NONE && at.to_f32() * ROW_H >= s.list_top
+        assert at.to_f32() * ROW_H + ROW_H <= s.list_top + s.geo().list_h - ROW_H + 0.5
+        assert s.directory_of(s.sel.unwrap_or(node_ref(0))) == "/s/work/api/src"
+    }
+}
+
+test "ui: double-click and Enter zoom in, Backspace, Up and the breadcrumb zoom out" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        let (x, y) = cell_point(s, "w:/s/work/api")
+        click(mut r, mut s, x, y)
+        assert s.selected == "w:/s/work/api" && s.zoom == ""
+        click(mut r, mut s, x, y)
+        assert s.zoom == "w:/s/work/api"
+        key(mut r, mut s, .Backspace)
+        assert s.zoom == "p:/s/work/api"
+        key(mut r, mut s, .Backspace)
+        assert s.zoom == "d:/s/work"
+        choose(mut s, "p:/s/work/api")
+        key(mut r, mut s, .Enter)
+        assert s.zoom == "p:/s/work/api"
+        let chain = s.crumbs()
+        assert chain.len() == 4
+        s.update(.Crumb { at: 1 })
+        settle(mut r, mut s)
+        assert s.zoom == "r:/s"
+        s.update(.ZoomOut)
+        settle(mut r, mut s)
+        assert s.zoom == ""
+        // A file zooms into the folder holding it.
+        s.zoom_into(s.model.find(s.trees, "f:/s/work/api/src/main.rs", "/").unwrap_or(node_ref(0)))
+        assert s.zoom == "f:/s/work/api/src"
+        // Selecting something outside the zoomed view leaves it.
+        s.reveal(s.model.find(s.trees, "p:/s/tool", "/").unwrap_or(node_ref(0)))
+        assert s.zoom == ""
+    }
+}
+
+test "ui: keys move, expand, sort and mark" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        key(mut r, mut s, .Down)
+        assert s.selected == row_keys(s)[0]
+        key(mut r, mut s, .End)
+        assert s.selected == row_keys(s)[s.rows.len() - 1]
+        choose(mut s, "w:/s/work/api-feature")
+        key(mut r, mut s, .Right)
+        assert has_key(s, "f:/s/work/api-feature/video.mp4")
+        key(mut r, mut s, .Left)
+        assert !has_key(s, "f:/s/work/api-feature/video.mp4")
+        // Largest first, then by name, then largest again.
+        assert key_row(s, "w:/s/work/api-feature") < key_row(s, "w:/s/work/api")
+        char_key(mut r, mut s, 'o')
+        assert s.sort == .Path && key_row(s, "w:/s/work/api") < key_row(s, "w:/s/work/api-feature")
+        char_key(mut r, mut s, 'o')
+        assert s.desc && key_row(s, "w:/s/work/api") > key_row(s, "w:/s/work/api-feature")
+        char_key(mut r, mut s, 's')
+        choose(mut s, "w:/s/work/api-feature")
+        key(mut r, mut s, .Space)
+        assert s.marks.contains("/s/work/api-feature")
+        assert s.selected != "w:/s/work/api-feature"
+        let (count, size) = s.marked()
+        assert count == 1 && size == 9010
+        // A main checkout cannot be marked.
+        choose(mut s, "w:/s/work/api")
+        key(mut r, mut s, .Space)
+        assert s.marks.len() == 1 && s.message == wtdu.REFUSAL
+        char_key(mut r, mut s, 'u')
+        assert s.marks.len() == 0
+        choose(mut s, "w:/s/work/api-feature")
+        char_key(mut r, mut s, 'b')
+        assert took_shell(s) == "/s/work/api-feature"
+    }
+}
+
+test "ui: filters change both panes and the totals, and can be cleared" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        let all = s.model.nodes[0].size
+        char_key(mut r, mut s, 'f')
+        type_text(mut r, mut s, "api-f")
+        assert s.filter_text == "api-f"
+        key(mut r, mut s, .Enter)
+        assert s.filters.pats.len() == 1
+        assert has_key(s, "w:/s/work/api-feature") && !has_key(s, "w:/s/tool")
+        assert s.model.nodes[0].size == 9010
+        for c in s.cells { assert s.model.wts.len() == 1 || c.r.h != 0 }
+        char_key(mut r, mut s, 'F')
+        assert s.model.nodes[0].size == all && s.filters.pats.len() == 0
+        char_key(mut r, mut s, '!')
+        assert has_key(s, "w:/s/work/api-gone") && !has_key(s, "w:/s/work/api")
+        char_key(mut r, mut s, '!')
+        char_key(mut r, mut s, '*')
+        assert !has_key(s, "w:/s/work/api") && has_key(s, "w:/s/work/api-feature")
+    }
+}
+
+test "ui: search finds names and files, expands to them and wraps" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        char_key(mut r, mut s, '/')
+        type_text(mut r, mut s, "lib")
+        key(mut r, mut s, .Enter)
+        let first = s.selected.clone()
+        assert first.contains("lib") && s.sel is .Some(_)
+        assert s.selected_row() != NONE
+        char_key(mut r, mut s, 'n')
+        assert s.selected != first && s.selected.contains("lib")
+        char_key(mut r, mut s, 'n')
+        assert s.selected == first && s.message.contains("continued")
+        char_key(mut r, mut s, 'N')
+        assert s.selected != first
+        char_key(mut r, mut s, '?')
+        type_text(mut r, mut s, "zzz")
+        key(mut r, mut s, .Enter)
+        assert s.message == "Pattern not found: zzz"
+    }
+}
+
+test "ui: shortcuts do not fire while a text field has the focus" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        choose(mut s, "w:/s/work/api-feature")
+        char_key(mut r, mut s, '/')
+        let typed: Vec<u32> = ['d', 'q', 'r', ' ', 'h']
+        for c in typed { char_key(mut r, mut s, c) }
+        key(mut r, mut s, .Backspace)
+        assert s.dialog == .None && s.marks.len() == 0 && s.zoom == ""
+        for e in s.effects { assert !(e is .Quit) && !(e is .Scan { .. }) }
+        key(mut r, mut s, .Escape)
+        char_key(mut r, mut s, 'h')
+        assert s.dialog == .Help
+        key(mut r, mut s, .Escape)
+        assert s.dialog == .None
+        char_key(mut r, mut s, 'q')
+        let quits = 0u64
+        for e in s.effects {
+            if e is .Quit { quits += 1 }
+        }
+        assert quits == 1
+    }
+}
+
+test "ui: remove asks first, Cancel has the focus, and a declined force goes on" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        choose(mut s, "w:/s/work/api-feature")
+        settle(mut r, mut s)
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .Confirm
+        assert r.w.focused() == dialog_button_id()
+        // The window behind gets no shortcuts.
+        char_key(mut r, mut s, 'q')
+        for e in s.effects { assert !(e is .Quit) }
+        key(mut r, mut s, .Enter)
+        assert s.dialog == .None
+        for e in s.effects { assert !(e is .Remove { .. }) }
+        // Two marked: the first needs force and is declined, the second is still asked for.
+        s.toggle_mark("/s/work/api-feature")
+        s.toggle_mark("/s/linked")
+        s.effects = []
+        s.update(.Remove)
+        settle(mut r, mut s)
+        assert s.dialog == .Confirm && s.lines[0] == "Remove 2 worktree(s)?"
+        s.update(.ConfirmRemove)
+        settle(mut r, mut s)
+        assert s.dialog == .Removing && s.effects.len() == 1
+        s.removal_done(.Escalate { force: 1, question: ["git: it is dirty"] })
+        settle(mut r, mut s)
+        assert s.dialog == .Force && r.w.focused() == dialog_button_id()
+        key(mut r, mut s, .Enter)
+        assert s.dialog == .Removing && s.removal.skipped == 1 && s.effects.len() == 2
+        // Esc at the next force prompt stops.
+        s.removal_done(.Escalate { force: 1, question: ["git: dirty too"] })
+        settle(mut r, mut s)
+        key(mut r, mut s, .Escape)
+        assert s.dialog == .Message && s.lines[0] == "Removed: 0  Skipped: 2  Failed: 0"
+        key(mut r, mut s, .Escape)
+        assert s.dialog == .None && s.marks.len() == 2
+    }
+}
+
+test "ui: remove is blocked for files, main checkouts and unmeasured worktrees" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        s.reveal(s.model.find(s.trees, "f:/s/work/api-feature/video.mp4", "/").unwrap_or(node_ref(0)))
+        s.effects = []
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .None && s.remove_blocked().len() > 0
+        choose(mut s, "w:/s/work/api")
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .Error && s.lines[0] == wtdu.REFUSAL
+        key(mut r, mut s, .Escape)
+        // While the scan is still looking, nothing can be removed.
+        s.begin_scan(["/s"])
+        s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/w", "/s/repo") })
+        settle(mut r, mut s)
+        choose(mut s, "w:/s/w")
+        s.effects = []
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .None && s.message.len() > 0 && s.effects.len() == 0
+        s.apply(.Measuring { scan: s.scan, total: 1 })
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .None
+        s.apply(.Sized { scan: s.scan, path: "/s/w", size: 1 })
+        settle(mut r, mut s)
+        char_key(mut r, mut s, 'd')
+        assert s.dialog == .Confirm
+    }
+}
+
+test "ui: a rescan keeps selection and zoom, and results fill in as they come" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = sample_state()
+        settle(mut r, mut s)
+        s.begin_scan(["/s"])
+        settle(mut r, mut s)
+        assert s.rows.len() == 1 && s.cells.len() == 0 && s.scanning()
+        s.apply(.Walking { scan: s.scan, dirs: 12, found: 1 })
+        assert status_text(s) == "Searching: 12 directories, 1 repositories found…"
+        s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/a", "/s/a") })
+        s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/b", "/s/b") })
+        settle(mut r, mut s)
+        choose(mut s, "w:/s/b")
+        s.apply(.Measuring { scan: s.scan, total: 2 })
+        assert status_text(s) == "Measuring: 0 of 2 worktrees"
+        s.apply(.Listed { scan: s.scan, path: "/s/a", tree: sample_tree("/s/a", [("big", 100)]) })
+        s.apply(.Sized { scan: s.scan, path: "/s/a", size: 100 })
+        settle(mut r, mut s)
+        assert s.selected == "w:/s/b" && s.sel is .Some(_)
+        assert s.cells.len() > 0
+    }
+}
+
+test "ui: the folder screen adds, suggests and starts" {
+    provide { std.sys.Host } {
+        let r = rig(1200.0, 800.0)
+        let s = State { setup: Setup { home: "/home/u", sep: "/", prefill: "~" } }
+        s.recents = parse_recents("/old/one\t/old/two\n")
+        s.focus_path = true
+        settle(mut r, mut s)
+        assert r.w.focused() == path_field_id()
+        type_text(mut r, mut s, "~/dev")
+        assert s.path_text == "~/dev"
+        s.suggested("~/dev", ["~/development"])
+        settle(mut r, mut s)
+        key(mut r, mut s, .Tab)
+        assert s.path_text == "~/development/"
+        s.effects = []
+        r.w.input_with(mut s, ui.Input.Key { key: .Enter, mods: ui.Mods { shift: true } }, draw, on)
+        settle(mut r, mut s)
+        assert s.chosen.len() == 1 && s.path_text == ""
+        type_text(mut r, mut s, "/srv")
+        s.effects = []
+        key(mut r, mut s, .Enter)
+        let .Some(dirs) = started(s) else {
+            std.test.fail_msg("nothing started")
+            return
+        }
+        assert dirs.len() == 2 && dirs[0] == "~/development/" && dirs[1] == "/srv"
+        s.effects = []
+        s.update(.Recent { at: 0 })
+        let .Some(again) = started(s) else {
+            std.test.fail_msg("recent did not start")
+            return
+        }
+        assert again.len() == 2 && again[1] == "/old/two"
+    }
+}
+
+fn started(s: State) -> Option<Vec<str>> {
+    for e in s.effects {
+        if e is .Start { dirs } { return .Some([d.clone() for d in dirs]) }
+    }
+    .None
+}
+
+priv fn lint_at(vw: f32, vh: f32) needs { std.test.Asserts } {
+    let r = rig(vw, vh)
+    let s = sample_state()
+    settle(mut r, mut s)
+    lint(r, "main $vw")
+    choose(mut s, "w:/s/work/api-feature")
+    s.details_ready("/s/work/api-feature", ["Path:    /s/work/api-feature", "Branch:  main"])
+    s.toggle_mark("/s/work/api-feature")
+    settle(mut r, mut s)
+    lint(r, "marked $vw")
+    s.update(.Remove)
+    settle(mut r, mut s)
+    lint(r, "dialog $vw")
+    s.update(.Close)
+    s.update(.Help)
+    settle(mut r, mut s)
+    lint(r, "help $vw")
+    s.update(.Close)
+    s.update(.Folders)
+    s.recents = parse_recents("/a\n/b\t/c\n")
+    s.chosen = ["/x/y"]
+    settle(mut r, mut s)
+    lint(r, "folders $vw")
+}
+
+priv fn lint(r: Rig, what: str) needs { std.test.Asserts } {
+    let found = ui.lint_layout(r.w, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark })
+    for f in found {
+        std.test.fail_msg("$what: ${f.detail} at ${f.rect.x},${f.rect.y} ${f.rect.w}x${f.rect.h}")
+    }
+    assert r.w.node_count() > 0
+}
+
+test "ui: layout lint is clean at 800x600" {
+    provide { std.sys.Host } { lint_at(800.0, 600.0) }
+}
+
+test "ui: layout lint is clean at 1920x1080" {
+    provide { std.sys.Host } { lint_at(1920.0, 1080.0) }
+}

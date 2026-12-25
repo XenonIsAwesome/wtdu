@@ -585,14 +585,14 @@ priv fn draw_bars(s: State, mut v: ui.View<Msg>) {
     v.row("bar2", ui.Box { h: fixed(BAR_H), gap: GAP, align: .Center }) { mut v =>
         let field = if wide { 180.0f32 } else { 118.0 }
         v.field("search", "Search", s.search_text, ui.FieldSpec { w: fixed(field), h: fixed(26.0) }, |move t: str| -> Msg {
-            .SearchTyped { text: t.clone() }
+            .SearchTyped { text: t }
         })
         v.on_key(.Enter, ui.Mods {}, .SearchCommit)
         v.on_key(.Escape, ui.Mods {}, .Leave)
         button(mut v, "prev", "◀", .SearchPrev)
         button(mut v, "next", "▶", .SearchNext)
         v.field("filter", "Filter", s.filter_text, ui.FieldSpec { w: fixed(field), h: fixed(26.0) }, |move t: str| -> Msg {
-            .FilterTyped { text: t.clone() }
+            .FilterTyped { text: t }
         })
         v.on_key(.Enter, ui.Mods {}, .FilterCommit)
         v.on_key(.Escape, ui.Mods {}, .Leave)
@@ -728,7 +728,7 @@ priv fn draw_folders(s: State, mut v: ui.View<Msg>) {
             label(mut v, "about", "Choose the folders whose git worktrees to measure.", muted(), regular(13.0))
             v.row("entry", ui.Box { h: fixed(BAR_H), gap: GAP, align: .Center }) { mut v =>
                 v.field("path", "Folder to scan", s.path_text, ui.FieldSpec { w: fixed(width - 170.0), h: fixed(26.0) }, |move t: str| -> Msg {
-                    .PathTyped { text: t.clone() }
+                    .PathTyped { text: t }
                 })
                 v.on_key(.Enter, ui.Mods {}, .Scan)
                 v.on_key(.Enter, ui.Mods { shift: true }, .AddFolder)

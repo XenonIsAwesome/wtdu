@@ -117,10 +117,13 @@ pub fn FileTree.child(t: FileTree, at: u32, name: str) -> Option<u32> {
 
 /// `disk_usage` that also keeps every entry it counts.
 pub fn disk_tree(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> FileTree needs { std.os.Libc } {
-    let tree = FileTree {}
+    let tree = new_tree()
     let _ = walk_usage(root, skip, sep, cancelled, { parent: u32, name: [u8], meta: Meta, bytes: u64 =>
         tree.add(parent, name, meta.dir, bytes, !meta.dir && bytes == 0 && meta.bytes > 0)
     })
     tree.seal()
     tree
 }
+
+/// An empty tree, to be filled with `add`.
+pub fn new_tree() -> FileTree { FileTree {} }

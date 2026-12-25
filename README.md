@@ -134,6 +134,35 @@ main checkouts and bare repositories. It asks before removing, and asks again fo
 Worktrees are ordered largest first, then by path. `branch` is `null` when detached; `dirty` is
 `null` when unknown, missing or bare. Filters apply.
 
+## Benchmarks
+
+The Python script against wtdu 0.1.0 (the static Linux x86-64 release build), on 4 cores of a
+2.3 GHz Xeon with Python 3.13 and git 2.43, with a warm disk cache.
+
+### Runtime
+
+| Run (median of 15) | Python | wtdu | Speed-up |
+|---|---|---|---|
+| Startup (`--help`) | 44 ms | 0.6 ms | 72x |
+| `-o`, 4 worktrees, 400 files | 91 ms | 24 ms | 3.8x |
+| `-o`, 50 worktrees, 25,000 files | 1402 ms | 207 ms | 6.8x |
+| `-o`, 120 worktrees, 240,000 files | 10281 ms | 630 ms | 16.3x |
+
+Times vary with the machine and disk. To repeat them: `tests/bench.py ./wtdu`.
+
+### Build size
+
+| Build | Program | Download | Also needs |
+|---|---|---|---|
+| Python script | 25 KiB | 25 KiB | Python 3 (about 22 MiB: Ubuntu 24.04's `python3.12` packages) and git |
+| wtdu, linux-x86_64 | 1.80 MiB | 866 KiB | git |
+| wtdu, linux-aarch64 | 1.66 MiB | 844 KiB | git |
+| wtdu, windows-x86_64 | 1.83 MiB | 824 KiB | git |
+| wtdu, windows-aarch64 | 1.69 MiB | 795 KiB | git |
+| wtdu, macos-arm64 | 1.68 MiB | 775 KiB | git |
+
+The script is far smaller by itself; wtdu is larger on disk but needs no interpreter.
+
 ## Platform support
 
 Linux and macOS are the main platforms. Windows support is experimental, as it is in the

@@ -33,6 +33,18 @@ sha256_of() {
     fi
 }
 
+# Unpacks a .zip. Git Bash does not always have unzip, so fall back to PowerShell.
+unpack_zip() { # archive directory
+    if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$1" -d "$2"
+    elif command -v powershell.exe >/dev/null 2>&1; then
+        WTDU_ZIP=$(cygpath -w "$1") WTDU_OUT=$(cygpath -w "$2") powershell.exe -NoProfile -NonInteractive \
+            -Command 'Expand-Archive -LiteralPath $env:WTDU_ZIP -DestinationPath $env:WTDU_OUT'
+    else
+        die "need unzip"
+    fi
+}
+
 # Prints the archive suffix for this machine.
 detect() {
     os=$(uname -s)
@@ -119,7 +131,7 @@ main() {
 
     mkdir "$tmp/out"
     case "$name" in
-        *.zip) unzip -q "$tmp/$name" -d "$tmp/out"; exe=wtdu.exe ;;
+        *.zip) unpack_zip "$tmp/$name" "$tmp/out"; exe=wtdu.exe ;;
         *) tar -xzf "$tmp/$name" -C "$tmp/out"; exe=wtdu ;;
     esac
 

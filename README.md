@@ -414,8 +414,11 @@ to keep the screenshots. On macOS neither is needed.
 
 Push a tag `vX.Y.Z` matching `src/version.blood`. A tag such as `vX.Y.Z-test` publishes a
 pre-release, which the install scripts skip unless `WTDU_VERSION=X.Y.Z-test` asks for it. The release workflow builds nothing: it publishes
-the archives that the pull request's CI built and smoke-tested. So merge a pull request that is up to
-date with `main`, tag the result, and do it within 90 days, while those archives are kept.
+the archives that the latest finished pull request CI run built from the tagged source, even if some
+of its jobs failed or were cancelled. A platform whose build did not finish is left out, and an
+archive that did not pass its smoke test is named in the release notes. So merge a pull request that
+is up to date with `main` (or tag its head), and do it while the archives are kept: untested ones
+for your repository's artifact retention period, tested ones for 90 days.
 
 ## License
 

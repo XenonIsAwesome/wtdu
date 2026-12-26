@@ -142,7 +142,7 @@ beside `wtdu.exe`, with a Start menu shortcut. Running the script again updates 
 | Linux x86-64, ARM64 | Supported; Ubuntu 22.04 or a distribution as new |
 | macOS, Apple silicon | Supported |
 | Windows x86-64 | Experimental; a release may not have it |
-| Windows ARM64 | No native build yet (see [docs/BLOOD_NOTES.md](docs/BLOOD_NOTES.md)); the x86-64 one is installed and emulated |
+| Windows ARM64 | Experimental; a release without it installs the x86-64 one, which Windows emulates |
 
 It needs `git`, and on Linux a Vulkan driver and a few system libraries. On Ubuntu and Debian:
 

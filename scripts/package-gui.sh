@@ -25,11 +25,11 @@ for lib in "$@"; do
     case "$lib" in *wgpu*) cp "$root"/packaging/licenses/wgpu-native-LICENSE.* "$stage/" ;; esac
 done
 case "$suffix" in
-    linux-*) cp "$root/packaging/linux/wtdu-gui.desktop" "$root/packaging/wtdu-gui.png" "$stage/" ;;
+    linux-*) cp "$root/packaging/linux/wtdu-gui.desktop" "$root/packaging/wtdu-gui.png" "$root/packaging/man/wtdu-gui.1" "$stage/" ;;
     macos-*)
         sed "s/@VERSION@/$version/g" "$root/packaging/macos/Info.plist" > "$stage/Info.plist"
-        cp "$root/packaging/wtdu-gui.icns" "$stage/" ;;
-    windows-*) cp "$root/packaging/wtdu-gui.ico" "$stage/" ;;
+        cp "$root/packaging/wtdu-gui.icns" "$root/packaging/man/wtdu-gui.1" "$stage/" ;;
+    windows-*) cp "$root/packaging/wtdu-gui.ico" "$root/packaging/windows/about_wtdu-gui.help.txt" "$stage/" ;;
     *) echo "package-gui: unknown suffix '$suffix'" >&2; exit 1 ;;
 esac
 cp "$root/README.md" "$root/LICENSE" "$stage/"

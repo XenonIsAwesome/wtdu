@@ -42,6 +42,9 @@ jobs:
           blood check src
           blood lint src
           blood test src
+      - name: Man pages list every option
+        if: runner.os == 'Linux'
+        run: tests/man_test.sh
       - name: Parity with the Python script
         if: runner.os != 'Windows'
         shell: bash

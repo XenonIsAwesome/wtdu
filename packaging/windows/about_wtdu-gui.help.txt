@@ -1,0 +1,53 @@
+TOPIC
+    about_wtdu-gui
+
+SHORT DESCRIPTION
+    wtdu-gui: disk usage of git worktrees, in a window.
+
+LONG DESCRIPTION
+    wtdu-gui is wtdu as a desktop window: a tree list above and a treemap
+    below, where every file in every worktree is a rectangle as large as the
+    space it takes. Without directories the window asks for them, and
+    remembers recent choices in %LOCALAPPDATA%\wtdu. It needs git on PATH.
+
+    The program has no console, so pipe --help and --version to see them:
+    wtdu-gui --version | more
+
+SYNTAX
+    wtdu-gui [options] [dirs ...]
+
+OPTIONS
+    -h, --help             Show the help message and exit.
+    --version              Print the version, compiler, OS and CPU, and exit.
+    -j N, --jobs N         Directory scanning threads, up to 32.
+    -e NAME, --exclude NAME
+                           Also skip directories with this name (repeatable).
+    --no-default-excludes  Also descend into node_modules, .cache, .venv, ...
+    -f REGEX, --filter REGEX, --no-bare, --missing, --locked, --linked
+                           Start with these filters, as in wtdu.
+
+MOUSE AND KEYS
+    Click to select, in the list or the treemap; double-click a folder,
+    project or worktree to zoom in.
+
+    Up/Down, j/k; PgUp/PgDn; Home/End
+                           Move; page; ends
+    Right/Left             Expand, collapse
+    Enter; Backspace       Zoom in; zoom out
+    s, o, p                Sort by size, path, repository (again to reverse)
+    /, ?, n, N             Search names and paths, including files
+    f; B ! L *; F          Filter; toggles; clear all
+    Space, u               Mark; clear marks
+    d, Delete              Remove the marked worktrees, or the selected one
+    b, e, c                Open a terminal; open Explorer; copy the path
+    r, O                   Rescan; choose folders
+    F4                     On the folder screen, browse for a folder
+    h, F1; q               Help; quit
+
+REMOVAL
+    Only 'git worktree remove', one question first, one more for each force,
+    and Cancel is the default.
+
+SEE ALSO
+    about_wtdu
+    https://github.com/XenonIsAwesome/wtdu

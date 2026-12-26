@@ -1,0 +1,76 @@
+TOPIC
+    about_wtdu
+
+SHORT DESCRIPTION
+    wtdu: disk usage of git worktrees, in the terminal.
+
+LONG DESCRIPTION
+    wtdu scans directories for git repositories, asks each for its worktrees
+    (including ones outside the scanned directory), measures them and lists
+    them largest first, for finding and removing leftover ones. The current
+    directory is scanned when no directory is named. It needs git on PATH.
+
+    On a terminal it opens an interactive browser. When the output is
+    redirected, it prints a plain text list.
+
+SYNTAX
+    wtdu [options] [dirs ...]
+
+OPTIONS
+    -h, --help             Show the help message and exit.
+    --version              Print the version, compiler, OS and CPU, and exit.
+    -o, --text             Print a plain text list.
+    --json                 Print one JSON object; progress goes to stderr.
+    --bench                Scan, then print timings (with --json, as JSON).
+    -j N, --jobs N         Directory scanning threads, up to 32.
+    -e NAME, --exclude NAME
+                           Also skip directories with this name (repeatable).
+    --no-default-excludes  Also descend into node_modules, .cache, .venv, ...
+
+  Filters (also toggleable in the browser)
+    -f REGEX, --filter REGEX
+                           Only worktrees whose path or branch matches (PCRE,
+                           smartcase, ! negates, repeatable).
+    --no-bare              Hide bare repositories.
+    --missing              Only worktrees whose directory is missing.
+    --locked               Only locked worktrees.
+    --linked               Hide main checkouts.
+
+KEYS
+    Up/Down, j/k           Move
+    PgUp/PgDn              Page
+    Ctrl-D/Ctrl-U          Half page
+    g/G, Home/End          First; last
+    Enter, i, l, Right     Details
+    /, ?, n, N             Search forward, backward; next, previous
+    f                      Filter by path or branch
+    B ! L *                Toggle: hide bare, only missing, only locked,
+                           hide main
+    F                      Clear filters
+    s, o, p                Sort by size, path, repository (again to reverse)
+    Space, u               Mark and move down; clear marks
+    d                      Remove the marked worktrees, or the selected one
+    b                      Shell in the selected worktree
+    r                      Rescan
+    h, F1                  Help
+    q                      Quit
+
+REMOVAL
+    Worktrees are removed only with 'git worktree remove'; wtdu never deletes
+    files itself. It refuses main checkouts and bare repositories. It asks
+    before removing, and asks again for each -f (uncommitted changes) or
+    -f -f (locked worktree).
+
+EXIT STATUS
+    0    Success
+    1    An argument is not a directory, or git is missing
+    2    Usage error
+    130  A non-interactive run was interrupted with Ctrl-C
+
+EXAMPLES
+    wtdu C:\code
+    wtdu --json C:\code
+
+SEE ALSO
+    about_wtdu-gui
+    https://github.com/XenonIsAwesome/wtdu

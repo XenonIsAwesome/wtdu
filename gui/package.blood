@@ -2,7 +2,7 @@
 /// removal with the terminal program through the `wtdu` package.
 Package {
     name: "wtdu.gui"
-    version: "0.2.0"
+    version: "0.2.1"
     entry: "wtdu.gui.main"
     caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler]
     // Without this Windows opens a terminal beside the window.

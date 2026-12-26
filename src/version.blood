@@ -2,7 +2,7 @@ namespace wtdu
 
 /// The one place the version lives. `package.blood` repeats it and `release.yml` compares the tag
 /// with what `wtdu --version` prints.
-pub const VERSION: str = "0.2.0"
+pub const VERSION: str = "0.2.1"
 
 /// The Blood compiler `package.blood` pins. `tests/smoke.sh` checks that they agree.
 pub const TOOLCHAIN: str = "0.0.23"

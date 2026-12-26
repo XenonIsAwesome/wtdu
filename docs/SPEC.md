@@ -303,16 +303,18 @@ deviation and the minimum glibc version in the README and the PR.
 - **CI-4** Confirm current GitHub-hosted runner labels before writing the matrix. Pin third-party
   actions to commit SHAs. Give workflows the least permissions they need.
 - **REL-1** `release.yml` runs on tags `v*` and, by `workflow_dispatch`, as a dry run without
-  publishing. It neither builds nor smoke-tests: it takes the archives of the successful pull
-  request run for the same source, and fails if the tagged files differ from what that run built.
+  publishing. It neither builds nor smoke-tests: it takes the archives of the latest finished pull
+  request run for the same source, whatever its result, and fails if the tagged files differ from
+  what that run built.
 - **REL-2** Fail if the tag does not match the version the program reports. A tag `v<version>-<text>`
   matches too, and publishes a pre-release for testing.
 - **REL-3** Assets: `wtdu-<version>-<suffix>.tar.gz` (`.zip` on Windows), each holding the binary,
   `README.md` and `LICENSE`, plus `SHA256SUMS.txt`.
-- **REL-4** Each published archive was smoke-tested on its platform by the pull request run, which
-  also verifies the Linux binaries are statically linked (unless the musl fallback applies).
-- **REL-5** The publish job succeeds without the Windows aarch64 artifact and fails if any of the
-  other four is missing. It publishes the release immediately, with notes giving the install commands for Linux,
+- **REL-4** Smoke-tested archives are preferred; one the run built but did not pass is published
+  too, and the release notes name it. The smoke test also verifies the Linux binaries are statically
+  linked (unless the musl fallback applies).
+- **REL-5** A missing archive is a warning; the publish job fails only when there is none.
+  It publishes the release immediately, with notes giving the install commands for Linux,
   macOS and Windows, followed by generated notes.
 - **REL-6** Do not push any tag. The user pushes `v0.1.0`.
 

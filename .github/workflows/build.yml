@@ -324,9 +324,13 @@ jobs:
           if ($p.HasExited) { throw "wtdu-gui exited with $($p.ExitCode)" }
           $handle = $p.MainWindowHandle
           $title = $p.MainWindowTitle
+          # WM_GETICON, the small one the title bar shows: none unless the program set it.
+          Add-Type -Namespace Wtdu -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr kind, IntPtr unused);'
+          $icon = [Wtdu.Win]::SendMessage($handle, 0x7F, [IntPtr]::Zero, [IntPtr]::Zero)
           Stop-Process -Id $p.Id
           Write-Host "window $handle titled '$title'"
           if ($handle -eq 0 -or $title -notlike 'wtdu*') { throw 'no wtdu window' }
+          if ($icon -eq [IntPtr]::Zero) { throw 'the window has no icon' }
       # Only an archive that passed the steps above can be published.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -70,7 +70,7 @@ priv fn suggest(typed: str, home: str, sep: str) -> Vec<str> needs { std.sys.Fs 
 }
 
 /// `run_job`, and the folder dialog besides.
-pub fn run_any(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process, FolderDialog } {
+pub fn run_any(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process, NativeShell } {
     if job is .Pick { typed, home, os } {
         let typed_dir = wtdu.expand_home(typed, home)
         let start = if typed.len() > 0 && wtdu.is_dir(typed_dir) { typed_dir } else { home.clone() }

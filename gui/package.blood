@@ -7,9 +7,9 @@ Package {
     caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler]
     // Without this Windows opens a terminal beside the window.
     ffi: Ffi {
-        symbols: ["wtdu_pick_folder"]
-        common: Link { c_sources: ["win/pick_folder.c"] }
-        windows: Link { libs: ["ole32", "shell32", "uuid"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+        symbols: ["wtdu_pick_folder", "wtdu_set_window_icon"]
+        common: Link { c_sources: ["win/pick_folder.c", "win/window_icon.c"] }
+        windows: Link { libs: ["ole32", "shell32", "user32", "uuid"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
         Dep { name: "wtdu", caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler], allow_ffi: true }

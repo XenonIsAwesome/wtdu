@@ -83,17 +83,18 @@ pub fn chosen_folder(printed: str) -> str {
     printed[0..end].clone()
 }
 
-pub shareable extern service FolderDialog {
+pub shareable extern service NativeShell {
     fn pick(start: [u8], mut out: [u8]) -> i32 = "wtdu_pick_folder";
+    fn set_window_icon() -> i32 = "wtdu_set_window_icon";
 }
 
 /// Waits for the user to choose a folder. Returns it (empty when cancelled) and what to say when
 /// no dialog could be shown.
-pub fn pick_folder(os: str, start: str) -> (str, str) needs { std.sys.Process, FolderDialog } {
+pub fn pick_folder(os: str, start: str) -> (str, str) needs { std.sys.Process, NativeShell } {
     if os == "windows" {
         let out = std.buf.filled<u8>(65536, 0u8)
         let from: [u8] = start
-        let n = FolderDialog.pick(from, mut std.buf.slice_mut(mut out, 0, 65536))
+        let n = NativeShell.pick(from, mut std.buf.slice_mut(mut out, 0, 65536))
         if n < 0 { return ("", "The folder dialog could not be shown") }
         if n == 0 { return ("", "") }
         try {

@@ -299,7 +299,10 @@ jobs:
           $env:WTDU_START_MENU = $env:WTDU_INSTALL_DIR
           $env:WTDU_GUI = '1'
           Get-Content install.ps1 -Raw | Invoke-Expression
-          & (Join-Path $env:WTDU_INSTALL_DIR 'wtdu-gui.exe') --version
+          # Piped, so that PowerShell waits for a program that has no console and shows what it says.
+          $version = & (Join-Path $env:WTDU_INSTALL_DIR 'wtdu-gui.exe') --version | Out-String
+          Write-Host $version
+          if ($version -notlike 'wtdu-gui *') { throw 'no version' }
           if (-not (Test-Path (Join-Path $env:WTDU_INSTALL_DIR 'wtdu.lnk'))) { throw 'no shortcut' }
       - name: Open a window (Windows)
         if: runner.os == 'Windows'
@@ -308,6 +311,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $program = Join-Path $env:RUNNER_TEMP 'installed\wtdu-gui.exe'
           $log = Join-Path $env:RUNNER_TEMP 'wtdu-gui.log'
+          # Subsystem 2 is a windowed program; 3, a console one, gets a terminal opened beside it.
+          $pe = [IO.File]::ReadAllBytes($program)
+          $subsystem = [BitConverter]::ToUInt16($pe, [BitConverter]::ToInt32($pe, 0x3C) + 0x5C)
+          if ($subsystem -ne 2) { throw "wtdu-gui.exe has subsystem $subsystem, not 2" }
           $p = Start-Process -FilePath $program -ArgumentList "`"$env:GITHUB_WORKSPACE`"" -PassThru `
             -RedirectStandardError $log
           $null = $p.Handle # without it, PowerShell 5.1 does not keep the exit code

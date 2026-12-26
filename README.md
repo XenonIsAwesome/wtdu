@@ -171,6 +171,7 @@ wtdu-gui ~/code       # scan at once
 
 It takes wtdu's scan and filter flags (`-e`, `--no-default-excludes`, `-f`, `--no-bare`,
 `--missing`, `--locked`, `--linked`, `-j`, `-h`, `--version`), not `-o`, `--json` or `--bench`.
+On Windows the app has no console, so pipe `--help` and `--version` to see them (`wtdu-gui --version | more`).
 
 Click to select, in the list or the treemap; double-click a folder, project or worktree to zoom in.
 Every action has a button and a key:

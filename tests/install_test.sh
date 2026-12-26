@@ -89,7 +89,9 @@ if [ -n "$suffix" ]; then
                 test -f "$tmp/home/.local/share/icons/hicolor/256x256/apps/wtdu-gui.png"
                 grep -q '^StartupWMClass=wtdu-gui$' "$desktop"
                 [ ! -e "$share/applications/wtdu-gui.desktop" ]
-                [ -n "$(find "$share/icons/hicolor" -maxdepth 0 -newer "$tmp/answer-yes")" ]
+                # Against an old date: rebuilding the cache leaves the time in whole seconds.
+                touch -t 200101010000 "$tmp/long-ago"
+                [ -n "$(find "$share/icons/hicolor" -maxdepth 0 -newer "$tmp/long-ago")" ]
             fi
             ;;
         macos-*) test -x "$tmp/home/Applications/wtdu.app/Contents/MacOS/wtdu-gui" ;;

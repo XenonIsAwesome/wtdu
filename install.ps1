@@ -8,6 +8,7 @@
 #   WTDU_NO_MODIFY_PATH   set to leave the user PATH alone
 #   WTDU_BASE_URL         releases URL or local folder, for mirrors and tests
 #   WTDU_GUI              1 also installs the graphical app (wtdu-gui), 0 does not; unset: ask
+#   WTDU_MODULE_DIR       the PowerShell modules folder for the help topics (default: the user's)
 #   WTDU_START_MENU       where the graphical app's shortcut goes (default: the Start menu)
 
 # A script block, so that `iex` leaves no variables behind, and `throw` rather than `exit`,
@@ -32,6 +33,26 @@
         'AMD64' { 'windows-x86_64' }
         'Arm64' { 'windows-aarch64' }
         default { throw "wtdu install: no build for CPU '$arch'" }
+    }
+
+    # `Get-Help about_wtdu` finds a topic only inside a module, so this makes one with nothing else
+    # in it, for both Windows PowerShell and PowerShell 7. An older release has no topic.
+    function Install-HelpTopic($file) {
+        if (-not (Test-Path -LiteralPath $file)) { return }
+        try {
+            $modules = if ($env:WTDU_MODULE_DIR) { @($env:WTDU_MODULE_DIR) } else {
+                $documents = [Environment]::GetFolderPath('MyDocuments')
+                @((Join-Path $documents 'WindowsPowerShell\Modules'), (Join-Path $documents 'PowerShell\Modules'))
+            }
+            foreach ($root in $modules) {
+                $module = Join-Path $root 'wtdu'
+                New-Item -ItemType Directory -Force -Path (Join-Path $module 'en-US') | Out-Null
+                Set-Content -LiteralPath (Join-Path $module 'wtdu.psm1') -Value '# Holds the wtdu help topics.'
+                Copy-Item -LiteralPath $file -Destination (Join-Path $module 'en-US') -Force
+            }
+        } catch {
+            Write-Host "The help topic was not installed. $_"
+        }
     }
 
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
@@ -65,6 +86,7 @@
         $exe = Join-Path $dir 'wtdu.exe'
         Copy-Item -LiteralPath (Join-Path $out 'wtdu.exe') -Destination $exe -Force
         Write-Host "Installed $(@(& $exe --version)[0]) to $exe"
+        Install-HelpTopic (Join-Path $out 'about_wtdu.help.txt')
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
             Write-Host 'Note: wtdu needs git, which is not on your PATH.'
         }
@@ -112,6 +134,7 @@
                     $guiOut = Join-Path $tmp 'gui'
                     Expand-Archive -LiteralPath $guiZip -DestinationPath $guiOut
                     Copy-Item -Path (Join-Path $guiOut '*') -Destination $dir -Force
+                    Install-HelpTopic (Join-Path $guiOut 'about_wtdu-gui.help.txt')
                     $menu = if ($env:WTDU_START_MENU) { $env:WTDU_START_MENU } else { [Environment]::GetFolderPath('Programs') }
                     $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu 'wtdu.lnk'))
                     $link.TargetPath = Join-Path $dir 'wtdu-gui.exe'

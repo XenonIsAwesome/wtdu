@@ -30,6 +30,8 @@ install
 "$tmp/home/.local/bin/wtdu" --version
 install
 [ "$(rc | grep -c 'added by the wtdu installer')" = 1 ] || { echo "PATH line not added exactly once" >&2; exit 1; }
+man1="$tmp/home/.local/share/man/man1"
+case "$name" in *.tar.gz) test -f "$man1/wtdu.1" ;; esac
 
 # The graphical app, with a made-up archive beside the real one. The terminal program's archive is
 # still the one found by `wtdu-`.
@@ -46,7 +48,8 @@ if [ -n "$suffix" ]; then
     printf '#!/bin/sh\necho wtdu-gui 9.9.9\n' > "$tmp/gui/wtdu-gui"
     chmod 755 "$tmp/gui/wtdu-gui"
     cp "$here/packaging/linux/wtdu-gui.desktop" "$here/packaging/wtdu-gui.png" \
-        "$here/packaging/wtdu-gui.icns" "$here/packaging/macos/Info.plist" "$tmp/gui/"
+        "$here/packaging/wtdu-gui.icns" "$here/packaging/macos/Info.plist" \
+        "$here/packaging/man/wtdu-gui.1" "$tmp/gui/"
     program="$tmp/home/.local/bin/wtdu-gui"
 
     # Missing: said, and the terminal program is installed all the same.
@@ -79,6 +82,7 @@ if [ -n "$suffix" ]; then
     touch -t 200001010000 "$share/icons/hicolor/icon-theme.cache" "$share/icons/hicolor"
     tty="$tmp/answer-yes" install
     "$program" --version
+    test -f "$man1/wtdu-gui.1"
     WTDU_GUI=1 install
     "$program" --version
     case "$suffix" in

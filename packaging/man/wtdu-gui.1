@@ -1,0 +1,128 @@
+.\" Keep in step with gui/src/main.blood; tests/man_test.sh checks the options.
+.TH WTDU\-GUI 1 "2026-12-26" "wtdu" "User Commands"
+.SH NAME
+wtdu\-gui \- disk usage of git worktrees, in a window
+.SH SYNOPSIS
+.B wtdu\-gui
+.RI [ options ]
+.RI [ dirs " ...]"
+.SH DESCRIPTION
+.B wtdu\-gui
+is
+.BR wtdu (1)
+as a desktop window: a tree list above and a treemap below, where every file in
+every worktree is a rectangle as large as the space it takes.
+.PP
+Without directories the window asks for them, and remembers recent choices.
+It needs
+.BR git (1),
+and on Linux a Vulkan driver.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show the help message and exit.
+.TP
+.B \-\-version
+Print the version, compiler, OS and CPU, and exit.
+.TP
+.BI \-j " N\fR,\fP " \-\-jobs " N"
+Directory scanning threads, up to 32.
+.TP
+.BI \-e " NAME\fR,\fP " \-\-exclude " NAME"
+Also skip directories with this name.
+May be repeated.
+.TP
+.B \-\-no\-default\-excludes
+Also descend into
+.IR node_modules ", " .cache ", " .venv
+and the other directories skipped by default.
+.TP
+.BI \-f " REGEX\fR,\fP " \-\-filter " REGEX"
+Start with this filter, as in
+.BR wtdu (1).
+.TP
+.BR \-\-no\-bare ", " \-\-missing ", " \-\-locked ", " \-\-linked
+Start with these filters, as in
+.BR wtdu (1).
+.PP
+The options
+.BR "\-o" ", " "\-\-json" " and " "\-\-bench"
+of
+.BR wtdu (1)
+are not accepted.
+.SH MOUSE AND KEYS
+Click to select, in the list or the treemap; double-click a folder, project or
+worktree to zoom in.
+Every action has a button and a key.
+.TP
+.BR Up / Down ", " j / k "; " PgUp / PgDn "; " Home / End
+Move; page; ends.
+.TP
+.BR Right / Left
+Expand; collapse.
+.TP
+.BR Enter ", " Backspace
+Zoom in; zoom out.
+.TP
+.BR s ", " o ", " p
+Sort by size, path or repository; again to reverse.
+.TP
+.BR / ", " ? ", " n ", " N
+Search names and paths, including files.
+.TP
+.BR f "; " B " " ! " " L " " * "; " F
+Filter; toggles; clear all.
+.TP
+.BR Space ", " u
+Mark; clear the marks.
+.TP
+.BR d ", " Delete
+Remove the marked worktrees, or the selected one.
+.TP
+.BR b ", " e ", " c
+Open a terminal; open the file manager; copy the path.
+.TP
+.BR r ", " O
+Rescan; choose folders.
+.TP
+.B F4
+On the folder screen, browse for a folder.
+.TP
+.BR h ", " F1 "; " q
+Help; quit.
+.SH REMOVAL
+As in
+.BR wtdu (1):
+only
+.BR "git worktree remove" ,
+one question first, one more for each force, and Cancel is the default.
+.SH ENVIRONMENT
+.TP
+.B TERMINAL
+The terminal program that
+.B b
+opens.
+.TP
+.B XDG_STATE_HOME
+On Linux, where the list of recent folders is kept.
+.SH FILES
+.TP
+.I ~/.local/state/wtdu
+The list of recently scanned folders, the only thing the program saves.
+On macOS it is in
+.IR "~/Library/Application Support/wtdu" .
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+An argument is not a directory, git is missing, or no window could be opened.
+.TP
+.B 2
+Usage error.
+.SH SEE ALSO
+.BR wtdu (1),
+.BR git\-worktree (1)
+.PP
+https://github.com/XenonIsAwesome/wtdu

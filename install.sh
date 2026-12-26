@@ -120,6 +120,17 @@ gui_wanted() {
     esac
 }
 
+# Copies a man page to where `man` looks for the programs in `$dir`: beside a bin directory, else in
+# the user's data. An older release has no page, and failing to copy one stops nothing.
+install_man() { # page
+    [ -f "$1" ] || return 0
+    case "$dir" in
+        */bin) man1=${dir%/bin}/share/man/man1 ;;
+        *) man1=${XDG_DATA_HOME:-$HOME/.local/share}/man/man1 ;;
+    esac
+    if ! { mkdir -p "$man1" && cp "$1" "$man1/"; }; then say "The man page was not installed."; fi
+}
+
 # Puts the directory holding the unpacked app where it belongs, replacing an earlier one. A running
 # program keeps the files it has open.
 replace_dir() { # from to
@@ -203,8 +214,8 @@ install_gui() { # suffix
         *) tar -xzf "$tmp/$name" -C "$tmp/gui" ;;
     esac
     case "$1" in
-        linux-*) gui_linux "$tmp/gui" ;;
-        macos-*) gui_macos "$tmp/gui" ;;
+        linux-*) gui_linux "$tmp/gui"; install_man "$tmp/gui/wtdu-gui.1" ;;
+        macos-*) gui_macos "$tmp/gui"; install_man "$tmp/gui/wtdu-gui.1" ;;
         windows-*) gui_windows "$tmp/gui" ;;
     esac
     say "Installed wtdu-gui."
@@ -266,6 +277,7 @@ main() {
     cp "$tmp/out/$exe" "$dir/.$exe.new"
     chmod 755 "$dir/.$exe.new"
     mv -f "$dir/.$exe.new" "$dir/$exe"
+    install_man "$tmp/out/wtdu.1"
 
     version=$("$dir/$exe" --version)
     say "Installed $(printf '%s\n' "$version" | sed -n 1p) to $dir/$exe"

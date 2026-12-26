@@ -47,6 +47,11 @@ jobs:
           mkdir -p stage dist
           blood build --release --target "$TARGET" -o "stage/$exe" wtdu.main
           cp README.md LICENSE stage/
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp packaging/windows/about_wtdu.help.txt stage/
+          else
+            cp packaging/man/wtdu.1 stage/
+          fi
       - name: Package
         shell: bash
         env:
@@ -58,9 +63,9 @@ jobs:
           name="wtdu-$version-$SUFFIX"
           cd stage
           if [ "$RUNNER_OS" = Windows ]; then
-            7z a -tzip "../dist/$name.zip" wtdu.exe README.md LICENSE
+            7z a -tzip "../dist/$name.zip" wtdu.exe README.md LICENSE about_wtdu.help.txt
           else
-            tar -czf "../dist/$name.tar.gz" wtdu README.md LICENSE
+            tar -czf "../dist/$name.tar.gz" wtdu README.md LICENSE wtdu.1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -101,6 +106,7 @@ jobs:
             tests/smoke.sh unpacked/wtdu
           fi
           test -f unpacked/README.md && test -f unpacked/LICENSE
+          if [ "$RUNNER_OS" = Windows ]; then test -f unpacked/about_wtdu.help.txt; else test -f unpacked/wtdu.1; fi
       - name: Verify static linking
         if: runner.os == 'Linux'
         run: |
@@ -133,7 +139,10 @@ jobs:
           $env:WTDU_BASE_URL = $releases
           $env:WTDU_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'installed'
           $env:WTDU_GUI = '0'
+          $env:WTDU_MODULE_DIR = Join-Path $env:RUNNER_TEMP 'modules'
           Get-Content install.ps1 -Raw | Invoke-Expression
+          $env:PSModulePath = "$env:WTDU_MODULE_DIR;$env:PSModulePath"
+          if ((Get-Help about_wtdu | Out-String) -notlike '*SHORT DESCRIPTION*') { throw 'no help topic' }
           & (Join-Path $env:WTDU_INSTALL_DIR 'wtdu.exe') --version
           if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains $env:WTDU_INSTALL_DIR) {
             throw 'install.ps1 did not add the directory to PATH'
@@ -263,6 +272,7 @@ jobs:
           (cd "$release" && if command -v sha256sum >/dev/null; then sha256sum wtdu*; else shasum -a 256 wtdu*; fi > SHA256SUMS.txt)
           WTDU_GUI=1 WTDU_BASE_URL="file://$RUNNER_TEMP/releases" sh install.sh
           "$HOME/.local/bin/wtdu-gui" --version
+          test -f "$HOME/.local/share/man/man1/wtdu-gui.1"
       - name: Open a window (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -298,7 +308,10 @@ jobs:
           $env:WTDU_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'installed'
           $env:WTDU_START_MENU = $env:WTDU_INSTALL_DIR
           $env:WTDU_GUI = '1'
+          $env:WTDU_MODULE_DIR = Join-Path $env:RUNNER_TEMP 'modules'
           Get-Content install.ps1 -Raw | Invoke-Expression
+          $env:PSModulePath = "$env:WTDU_MODULE_DIR;$env:PSModulePath"
+          if ((Get-Help about_wtdu-gui | Out-String) -notlike '*SHORT DESCRIPTION*') { throw 'no help topic' }
           # Piped, so that PowerShell waits for a program that has no console and shows what it says.
           $version = & (Join-Path $env:WTDU_INSTALL_DIR 'wtdu-gui.exe') --version | Out-String
           Write-Host $version

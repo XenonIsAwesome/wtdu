@@ -1,0 +1,188 @@
+.\" Keep in step with src/cli.blood; tests/man_test.sh checks the options.
+.TH WTDU 1 "2026-12-26" "wtdu" "User Commands"
+.SH NAME
+wtdu \- disk usage of git worktrees, in the terminal
+.SH SYNOPSIS
+.B wtdu
+.RI [ options ]
+.RI [ dirs " ...]"
+.SH DESCRIPTION
+.B wtdu
+scans directories for git repositories, asks each for its worktrees (including
+ones outside the scanned directory), measures them and lists them largest
+first, for finding and removing leftover ones.
+The current directory is scanned when no directory is named.
+It needs
+.BR git (1)
+on
+.BR PATH .
+.PP
+On a terminal it opens an interactive browser.
+When standard output is not a terminal, it prints a plain text list.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show the help message and exit.
+.TP
+.B \-\-version
+Print the version, compiler, OS and CPU, and exit.
+.TP
+.BR \-o ", " \-\-text
+Print a plain text list instead of the interactive browser.
+.TP
+.B \-\-json
+Print one JSON object instead of the interactive browser.
+Progress goes to standard error.
+.TP
+.B \-\-bench
+Scan, then print timings instead of the list.
+With
+.BR \-\-json ,
+as JSON.
+.TP
+.BI \-j " N\fR,\fP " \-\-jobs " N"
+Directory scanning threads, up to 32.
+By default they are chosen by the number of CPUs and the size of the search.
+.TP
+.BI \-e " NAME\fR,\fP " \-\-exclude " NAME"
+Also skip directories with this name.
+May be repeated.
+.TP
+.B \-\-no\-default\-excludes
+Also descend into
+.IR node_modules ", " .cache ", " .venv
+and the other directories skipped by default.
+.SS Filters
+They can also be changed in the browser.
+.TP
+.BI \-f " REGEX\fR,\fP " \-\-filter " REGEX"
+Only worktrees whose path or branch matches the PCRE pattern.
+A leading
+.B !
+negates it; matching is smartcase.
+May be repeated, and all must match.
+.TP
+.B \-\-no\-bare
+Hide bare repositories.
+.TP
+.B \-\-missing
+Only worktrees whose directory is missing.
+.TP
+.B \-\-locked
+Only locked worktrees.
+.TP
+.B \-\-linked
+Hide main checkouts.
+.SH KEYS
+.TP
+.BR Up / Down ", " j / k
+Move.
+.TP
+.BR PgUp / PgDn ", " Ctrl\-D / Ctrl\-U
+Page; half page.
+.TP
+.BR g / G ", " Home / End
+First; last.
+.TP
+.BR Enter ", " i ", " l ", " Right
+Details of the worktree.
+.TP
+.BR / ", " ?
+Search forward; backward.
+.TP
+.BR n ", " N
+Next; previous match.
+.TP
+.B f
+Filter by path or branch.
+.TP
+.BR B " " ! " " L " " *
+Toggle: hide bare, only missing, only locked, hide main checkouts.
+.TP
+.B F
+Clear the filters.
+.TP
+.BR s ", " o ", " p
+Sort by size, path or repository; again to reverse.
+.TP
+.BR Space ", " u
+Mark and move down; clear the marks.
+.TP
+.B d
+Remove the marked worktrees, or the selected one.
+.TP
+.B b
+Open a shell in the selected worktree.
+.TP
+.B r
+Rescan.
+.TP
+.BR h ", " F1
+Help.
+.TP
+.B q
+Quit.
+.SS Columns
+Each row shows the size,
+.B +
+if marked, a size bar, a flag
+.RB ( *
+main checkout,
+.B !
+missing,
+.B L
+locked,
+.B B
+bare), a status
+.RB ( M
+modified or untracked files,
+.B ?
+unknown or not checked yet), the path and the branch.
+.SH REMOVAL
+Worktrees are removed only with
+.BR "git worktree remove" ;
+.B wtdu
+never deletes files itself.
+It refuses main checkouts and bare repositories.
+It asks before removing, and asks again for each
+.B \-f
+(uncommitted changes) or
+.B "\-f \-f"
+(locked worktree).
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Turns colour off.
+.TP
+.B SHELL
+The shell that
+.B b
+starts
+.RB ( /bin/sh
+when unset).
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+An argument is not a directory, or git is missing.
+.TP
+.B 2
+Usage error.
+.TP
+.B 130
+A non-interactive run was interrupted with Ctrl\-C.
+.SH EXAMPLES
+.TP
+.B wtdu ~/code
+Browse the worktrees of the repositories under
+.IR ~/code .
+.TP
+.B wtdu \-\-json ~/code
+The same as JSON.
+.SH SEE ALSO
+.BR wtdu\-gui (1),
+.BR git\-worktree (1)
+.PP
+https://github.com/XenonIsAwesome/wtdu

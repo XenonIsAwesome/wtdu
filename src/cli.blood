@@ -11,6 +11,8 @@ pub struct Options {
     pub excludes: Vec<str> = []
     pub no_default_excludes: bool = false
     pub filters: Filters = Filters {}
+    /// Set when no directory was named, so `dirs` holds the default.
+    pub implied_dir: bool = false
 }
 
 pub struct UsageError {
@@ -174,7 +176,10 @@ pub fn parse_args(args: Vec<str>) -> Options fails { UsageError } {
             }
         }
     }
-    if o.dirs.len() == 0 { o.dirs.push(".") }
+    if o.dirs.len() == 0 {
+        o.dirs.push(".")
+        o.implied_dir = true
+    }
     o
 }
 
@@ -187,4 +192,21 @@ pub fn expand_home(arg: str, home: str) -> str {
         return "$home$rest"
     }
     arg.clone()
+}
+
+/// Absolute, lexically normalised form of a root argument (Python's `abspath`).
+pub fn absolute_root(arg: str, home: str) -> str needs { std.sys.Fs } {
+    let path = expand_home(arg, home)
+    if !std.path.is_abs_in(std.path.host_flavor(), path) {
+        try {
+            let cwd = std.sys.Fs.resolve(".")?
+            path = std.path.join(cwd, path)
+        } catch {
+            std.sys.IoError { .. } => { return std.path.normalize(path) }
+        }
+    }
+    let out = std.path.normalize(path)
+    let sep = path_sep()
+    while out.len() > 1 && out.ends_with(sep) && !out.ends_with(":$sep") { out = drop_last(out) }
+    out
 }

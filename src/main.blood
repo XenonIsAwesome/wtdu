@@ -20,23 +20,6 @@ priv fn emit(text: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
-/// Absolute, lexically normalised form of a root argument (Python's `abspath`).
-priv fn absolute(arg: str, home: str) -> str needs { std.sys.Fs } {
-    let path = expand_home(arg, home)
-    if !std.path.is_abs_in(std.path.host_flavor(), path) {
-        try {
-            let cwd = std.sys.Fs.resolve(".")?
-            path = std.path.join(cwd, path)
-        } catch {
-            std.sys.IoError { .. } => { return std.path.normalize(path) }
-        }
-    }
-    let out = std.path.normalize(path)
-    let sep = path_sep()
-    while out.len() > 1 && out.ends_with(sep) && !out.ends_with(":$sep") { out = drop_last(out) }
-    out
-}
-
 priv fn run() -> u8 needs {
     std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.HostSys, terminal.TermWakeSys, terminal.TermWakeCtlSys, std.os.ExitCleanup,
 } {
@@ -56,7 +39,7 @@ priv fn run() -> u8 needs {
     let home = home_dir()
     let roots: Vec<str> = []
     for arg in options.dirs {
-        let root = absolute(arg, home)
+        let root = absolute_root(arg, home)
         if !is_dir(root) {
             warn("wtdu: not a directory: $root")
             return 1
@@ -86,7 +69,7 @@ priv fn run() -> u8 needs {
 }
 
 priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs {
-    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks, terminal.TermWakeSys,
+    std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.sys.Clock, std.os.Libc, std.tasks.Tasks,
 } {
     warn("Scanning ${std.text.join(request.roots, ", ")} ...")
     let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
@@ -99,7 +82,7 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
         let watcher = std.sys.Signals.open([std.sys.Signal.Int])?
         scope {
             let scanner = fork {
-                let took = run_scan(request, live, events, .None)
+                let took = run_scan(request, live, events)
                 done.store(true, std.sync.Ordering.Release)
                 took
             }
@@ -114,7 +97,7 @@ priv fn run_batch(options: Options, request: ScanRequest, home: str) -> u8 needs
         }
         std.sys.Signals.close(move watcher)?
     } catch {
-        std.sys.IoError { .. } => { stats = run_scan(request, live, events, .None) }
+        std.sys.IoError { .. } => { stats = run_scan(request, live, events) }
     }
     while events.try_recv() is .Ok(ev) { board.apply(ev) }
     std.sync.Channel.release(move events)
@@ -165,6 +148,8 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
         sep: sep.clone()
     }
 
+    // Scans publish to `raw`; a forwarder passes each event on and wakes the terminal loop.
+    let raw: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
     let events: std.sync.Channel<ScanEvent> = std.sync.Channel.new(0)
     let requests: std.sync.Channel<ScanRequest> = std.sync.Channel.new(0)
     let live: std.sync.Atomic<u64> = std.sync.Atomic.new(1)
@@ -179,13 +164,17 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
         // Several scanners share the queue: a rescan must not wait for the git calls of the scan it
         // replaces, which gives up as soon as they return.
         let scanner = fork {
-            let _ = std.tasks.run_workers(SCANNERS) { _ =>
-                loop {
-                    try {
-                        let next = requests.recv()?
-                        let _ = run_scan(next, live, events, .Some(waker))
-                    } catch {
-                        std.sync.ChannelClosed { .. } => { break }
+            let _ = std.tasks.run_workers(SCANNERS + 1) { index =>
+                if index == SCANNERS {
+                    forward(raw, events, waker)
+                } else {
+                    loop {
+                        try {
+                            let next = requests.recv()?
+                            let _ = run_scan(next, live, raw)
+                        } catch {
+                            std.sync.ChannelClosed { .. } => { break }
+                        }
                     }
                 }
             }
@@ -239,12 +228,27 @@ priv fn run_interactive(options: Options, request: ScanRequest, home: str) -> u8
         std.sys.Process.exit(status)
         live.store(0, std.sync.Ordering.Release)
         std.sync.Channel.close(requests)
+        std.sync.Channel.close(raw)
         scanner.join_ok()
     }
     std.sync.Channel.release(move requests)
     std.sync.Channel.release(move events)
+    std.sync.Channel.release(move raw)
     terminal.WakeChannel.close(move wake)
     status
+}
+
+/// Passes scan events to the terminal loop, waking it for each, until `from` closes.
+priv fn forward(from: std.sync.Channel<ScanEvent>, to: std.sync.Channel<ScanEvent>, waker: terminal.Waker) needs { terminal.TermWakeSys } {
+    loop {
+        try {
+            let ev = from.recv()?
+            publish(to, move ev)
+            let _ = waker.wake()
+        } catch {
+            std.sync.ChannelClosed { .. } => { break }
+        }
+    }
 }
 
 /// Applies one terminal event to the app; a paste points into the input bytes `rx`.

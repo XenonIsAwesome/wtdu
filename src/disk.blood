@@ -78,35 +78,63 @@ priv struct LinkId {
 /// Allocated bytes under `root`, like `du`: symlinks and junctions count as themselves, hard links
 /// once, and directories listed in `skip` (other worktrees) are left out entirely.
 pub fn disk_usage(root: str, skip: Set<str>, sep: str, cancelled: () -> bool) -> u64 needs { std.os.Libc } {
+    walk_usage(root, skip, sep, cancelled, { _, _, _, _ => 0u32 })
+}
+
+/// Walks `root` under the rules above and reports each counted entry to `see`: the node of the
+/// directory it is in, its name, its `lstat` and the bytes it adds. `see` returns the node to
+/// report a directory's own entries under. The root is node 0.
+fn walk_usage(
+    root: str,
+    skip: Set<str>,
+    sep: str,
+    cancelled: () -> bool,
+    see: |u32, [u8], Meta, u64| -> u32,
+) -> u64 needs { std.os.Libc } {
     let top = std.bytes.of_str(root)
     let total: u64 = 0
-    if system_meta(top.view_of()) is .Some(m) { total = m.bytes } else { return 0 }
+    if system_meta(top.view_of()) is .Some(m) {
+        total = m.bytes
+        let _ = see(NO_NODE, top.view_of(), m, m.bytes)
+    } else {
+        return 0
+    }
     let seen: Set<LinkId> = []
-    let stack: Vec<std.bytes.Bytes> = []
+    let stack: Vec<Pending> = []
     let first = std.bytes.Bytes.new()
     first.push_str(root)
-    stack.push(move first)
-    while (try stack.pop()).ok() is .Some(dir) {
+    stack.push(Pending { path: first, node: 0u32 })
+    while (try stack.pop()).ok() is .Some(at) {
         if cancelled() { break }
-        for child in system_children(dir.view_of()) {
+        let dir = at.path.view_of()
+        for child in system_children(dir) {
             let path = std.bytes.Bytes.new()
-            path.push_bytes(dir.view_of())
-            if !path_ends_with(dir.view_of(), sep) { path.push_str(sep) }
+            path.push_bytes(dir)
+            if !path_ends_with(dir, sep) { path.push_str(sep) }
             path.push_bytes(child.name.view_of())
             if child.meta.dir {
                 if is_skipped(skip, path.view_of()) { continue }
                 total += child.meta.bytes
-                stack.push(move path)
+                let node = see(at.node, child.name.view_of(), child.meta, child.meta.bytes)
+                stack.push(Pending { path: path.clone(), node })
             } else {
+                let counted = child.meta.bytes
                 if child.meta.nlink > 1 {
                     let id = LinkId { dev: child.meta.dev, ino: child.meta.ino, ino_hi: child.meta.ino_hi }
-                    if !seen.insert(id) { continue }
+                    if !seen.insert(id) { counted = 0 }
                 }
-                total += child.meta.bytes
+                total += counted
+                let _ = see(at.node, child.name.view_of(), child.meta, counted)
             }
         }
     }
     total
+}
+
+/// A directory still to be read, and its node in the tree being built.
+priv struct Pending {
+    path: std.bytes.Bytes
+    node: u32
 }
 
 priv fn path_ends_with(path: [u8], sep: str) -> bool {

@@ -7,6 +7,8 @@
 #   WTDU_INSTALL_DIR      where to put wtdu.exe (default: %LOCALAPPDATA%\Programs\wtdu)
 #   WTDU_NO_MODIFY_PATH   set to leave the user PATH alone
 #   WTDU_BASE_URL         releases URL or local folder, for mirrors and tests
+#   WTDU_GUI              1 also installs the graphical app (wtdu-gui), 0 does not; unset: ask
+#   WTDU_START_MENU       where the graphical app's shortcut goes (default: the Start menu)
 
 # A script block, so that `iex` leaves no variables behind, and `throw` rather than `exit`,
 # which would close the caller's window.
@@ -23,9 +25,11 @@
         else { Invoke-WebRequest -UseBasicParsing -Uri "$from/$name" -OutFile $to }
     }
 
-    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    # Not RuntimeInformation.OSArchitecture: it can be null in Windows PowerShell 5.1. A 32-bit
+    # shell has the machine's CPU in PROCESSOR_ARCHITEW6432.
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $suffix = switch ($arch) {
-        'X64' { 'windows-x86_64' }
+        'AMD64' { 'windows-x86_64' }
         'Arm64' { 'windows-aarch64' }
         default { throw "wtdu install: no build for CPU '$arch'" }
     }
@@ -80,6 +84,45 @@
             }
             $key.Close()
             if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
+        }
+
+        # The graphical app: asked about only where there is someone to answer.
+        $wanted = $false
+        if ($env:WTDU_GUI) {
+            $wanted = @('1', 'y', 'yes') -contains $env:WTDU_GUI
+        } elseif ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+            $wanted = @('y', 'yes') -contains (Read-Host 'Also install the graphical app (wtdu-gui)? [y/N]')
+        }
+        if ($wanted) {
+            # Whatever goes wrong here, wtdu stays installed.
+            try {
+                $gui = $entries.Keys | Where-Object { $_ -like "wtdu_gui-*-$suffix.zip" } | Select-Object -First 1
+                if (-not $gui -and $suffix -eq 'windows-aarch64') {
+                    $gui = $entries.Keys | Where-Object { $_ -like 'wtdu_gui-*-windows-x86_64.zip' } | Select-Object -First 1
+                }
+                if (-not $gui) {
+                    Write-Host "This release has no graphical app for $suffix; only wtdu was installed."
+                } else {
+                    Write-Host "Downloading $gui"
+                    $guiZip = Join-Path $tmp $gui
+                    Get-Release $gui $guiZip
+                    if ((Get-FileHash -LiteralPath $guiZip -Algorithm SHA256).Hash -ne $entries[$gui]) {
+                        throw "checksum mismatch for $gui"
+                    }
+                    $guiOut = Join-Path $tmp 'gui'
+                    Expand-Archive -LiteralPath $guiZip -DestinationPath $guiOut
+                    Copy-Item -Path (Join-Path $guiOut '*') -Destination $dir -Force
+                    $menu = if ($env:WTDU_START_MENU) { $env:WTDU_START_MENU } else { [Environment]::GetFolderPath('Programs') }
+                    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $menu 'wtdu.lnk'))
+                    $link.TargetPath = Join-Path $dir 'wtdu-gui.exe'
+                    $link.IconLocation = Join-Path $dir 'wtdu-gui.ico'
+                    $link.WorkingDirectory = $env:USERPROFILE
+                    $link.Save()
+                    Write-Host "Installed wtdu-gui, with a shortcut in the Start menu."
+                }
+            } catch {
+                Write-Host "The graphical app was not installed; wtdu was. $_"
+            }
         }
     } finally {
         Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,0 +1,109 @@
+namespace wtdu.gui
+
+/// A file tree for a worktree at `path`: files at the top, and files one folder down written as
+/// `dir/name`.
+pub fn sample_tree(path: str, files: Vec<(str, u64)>) -> wtdu.FileTree {
+    let t = wtdu.new_tree()
+    let name = std.bytes.of_str(path)
+    let _ = t.add(wtdu.NO_NODE, name.view_of(), true, 0, false)
+    let dirs: Vec<str> = []
+    for (rel, size) in files {
+        let parts: Vec<str> = []
+        for p in rel.split("/") { parts.push(p.clone()) }
+        if parts.len() == 1 {
+            let b = std.bytes.of_str(parts[0])
+            let _ = t.add(0, b.view_of(), false, size, false)
+        } else {
+            let have = false
+            for d in dirs {
+                if d == parts[0] { have = true }
+            }
+            if !have { dirs.push(parts[0].clone()) }
+        }
+    }
+    let at: Vec<u32> = []
+    for d in dirs {
+        let b = std.bytes.of_str(d)
+        at.push(t.add(0, b.view_of(), true, 0, false))
+    }
+    for i in 0..dirs.len() {
+        for (rel, size) in files {
+            if rel.starts_with("${dirs[i]}/") {
+                let b = std.bytes.of_str(rel[dirs[i].len() + 1..].clone())
+                let _ = t.add(at[i], b.view_of(), false, size, false)
+            }
+        }
+    }
+    t.seal()
+    t
+}
+
+pub fn sample_worktree(path: str, repo: str) -> wtdu.Worktree {
+    wtdu.Worktree {
+        path: path.clone()
+        repo: repo.clone()
+        branch: "main"
+        head: "abc1234"
+        main: path == repo
+        bare: false
+        locked: false
+        lock_reason: ""
+        missing: false
+    }
+}
+
+fn report(mut s: State, move w: wtdu.Worktree, files: Vec<(str, u64)>) {
+    let path = w.path.clone()
+    let missing = w.missing
+    s.apply(.Found { scan: s.scan, worktree: move w })
+    let tree = sample_tree(path, files)
+    let size = tree.total()
+    if !missing { s.apply(.Listed { scan: s.scan, path: path.clone(), tree }) }
+    s.apply(.Sized { scan: s.scan, path, size })
+}
+
+/// A finished scan of `/s` with two projects, one of them with a linked, a dirty and a missing
+/// worktree and one outside every scanned folder.
+pub fn sample_state() -> State {
+    let s = State { setup: Setup { home: "/home/u", sep: "/" } }
+    s.begin_scan(["/s"])
+    report(mut s, sample_worktree("/s/work/api", "/s/work/api"), [("src/main.rs", 4000), ("src/lib.rs", 2000), ("logo.png", 1000)])
+    report(mut s, sample_worktree("/s/work/api-feature", "/s/work/api"), [("video.mp4", 9000), ("notes.md", 10)])
+    let gone = sample_worktree("/s/work/api-gone", "/s/work/api")
+    gone.missing = true
+    report(mut s, move gone, [])
+    report(mut s, sample_worktree("/s/tool", "/s/tool"), [("a.txt", 500)])
+    report(mut s, sample_worktree("/s/linked", "/elsewhere/lib"), [("b.txt", 300)])
+    s.apply(.Checked { scan: s.scan, path: "/s/work/api-feature", dirty: .Modified })
+    s.apply(.Finished { scan: s.scan })
+    s.sync(0)
+    s.effects = []
+    s
+}
+
+/// The keys of the rows, for tests to read.
+pub fn row_keys(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.rows { out.push(s.model.key(s.trees, r.r, "/")) }
+    out
+}
+
+pub fn has_key(s: State, key: str) -> bool {
+    for k in row_keys(s) {
+        if k == key { return true }
+    }
+    false
+}
+
+pub fn key_row(s: State, key: str) -> u64 {
+    let keys = row_keys(s)
+    for i in 0..keys.len() {
+        if keys[i] == key { return i }
+    }
+    NONE
+}
+
+pub fn choose(mut s: State, key: str) needs { std.test.Asserts } {
+    assert has_key(s, key)
+    s.select(s.rows[key_row(s, key)].r)
+}

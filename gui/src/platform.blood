@@ -1,0 +1,155 @@
+namespace wtdu.gui
+
+/// A program to start and leave running. Paths travel as arguments or as the working directory,
+/// never inside a shell string.
+pub struct Launch {
+    pub program: str
+    pub args: Vec<str>
+    pub cwd: str
+}
+
+fn launch(program: str, args: Vec<str>, cwd: str) -> Launch {
+    Launch { program: program.clone(), args: [a.clone() for a in args], cwd: cwd.clone() }
+}
+
+/// The terminals to try for a shell in `dir`, best first.
+pub fn terminal_launches(os: str, terminal_env: str, dir: str) -> Vec<Launch> {
+    let out: Vec<Launch> = []
+    if os == "macos" {
+        out.push(launch("/usr/bin/open", ["-a", "Terminal", dir.clone()], dir))
+    } else if os == "windows" {
+        out.push(launch("wt.exe", ["-d", dir.clone()], dir))
+        // `start` gives the new shell a console of its own, in the working directory.
+        out.push(launch("cmd.exe", ["/c", "start", "cmd.exe"], dir))
+    } else {
+        if terminal_env.len() > 0 { out.push(launch(terminal_env, [], dir)) }
+        out.push(launch("x-terminal-emulator", [], dir))
+        // Terminals run by a server ignore the working directory they were started in.
+        out.push(launch("gnome-terminal", ["--working-directory=$dir"], dir))
+        out.push(launch("konsole", ["--workdir", dir.clone()], dir))
+        out.push(launch("xfce4-terminal", ["--working-directory=$dir"], dir))
+        out.push(launch("kitty", [], dir))
+        out.push(launch("alacritty", [], dir))
+        out.push(launch("foot", [], dir))
+        out.push(launch("wezterm", ["start", "--cwd", dir.clone()], dir))
+        out.push(launch("xterm", [], dir))
+    }
+    out
+}
+
+/// Whether macOS might take this directory for a bundle (`Foo.app` and the like), which `open`
+/// would start instead of showing. Bundles are named by an extension.
+priv fn may_be_bundle(dir: str) -> bool {
+    let name = base_name(dir.clone(), "/")
+    name.len() > 1 && name[1..].contains(".")
+}
+
+/// Opens a directory in the file manager. Only ever given directories: nothing is run. On macOS
+/// one that could be a bundle is only revealed in its parent folder.
+pub fn file_manager_launch(os: str, dir: str) -> Launch {
+    if os == "macos" {
+        if may_be_bundle(dir) { return launch("/usr/bin/open", ["-R", dir.clone()], dir) }
+        return launch("/usr/bin/open", [dir.clone()], dir)
+    }
+    if os == "windows" { return launch("explorer.exe", [dir.clone()], dir) }
+    launch("xdg-open", [dir.clone()], dir)
+}
+
+/// The programs that can ask for a folder, best first, opening at `start`. Each prints what was
+/// chosen. Windows has none: its dialog is called directly (win/pick_folder.c).
+pub fn folder_dialogs(os: str, start: str) -> Vec<Launch> {
+    let title = "Choose a folder to scan"
+    if os == "macos" {
+        // The folder goes to the script as an argument, not as part of its text.
+        return [launch("/usr/bin/osascript", [
+            "-e", "on run argv",
+            "-e", "POSIX path of (choose folder with prompt \"$title\" default location (POSIX file (item 1 of argv)))",
+            "-e", "end run",
+            start.clone(),
+        ], start)]
+    }
+    if os == "windows" { return [] }
+    [
+        launch("zenity", ["--file-selection", "--directory", "--title=$title", "--filename=$start/"], start),
+        launch("kdialog", ["--title", title.clone(), "--getexistingdirectory", start.clone()], start),
+    ]
+}
+
+/// What a folder dialog printed, without the line end and the slash macOS adds.
+pub fn chosen_folder(printed: str) -> str {
+    let end = printed.len()
+    while end > 0 && (printed.byte(end - 1) == '\n' || printed.byte(end - 1) == '\r') { end -= 1 }
+    if end > 1 && printed.byte(end - 1) == '/' { end -= 1 }
+    printed[0..end].clone()
+}
+
+pub shareable extern service NativeShell {
+    fn pick(start: [u8], mut out: [u8]) -> i32 = "wtdu_pick_folder";
+    fn set_window_icon() -> i32 = "wtdu_set_window_icon";
+}
+
+/// Waits for the user to choose a folder. Returns it (empty when cancelled) and what to say when
+/// no dialog could be shown.
+pub fn pick_folder(os: str, start: str) -> (str, str) needs { std.sys.Process, NativeShell } {
+    if os == "windows" {
+        let out = std.buf.filled<u8>(65536, 0u8)
+        let from: [u8] = start
+        let n = NativeShell.pick(from, mut std.buf.slice_mut(mut out, 0, 65536))
+        if n < 0 { return ("", "The folder dialog could not be shown") }
+        if n == 0 { return ("", "") }
+        try {
+            let text = std.text.from_utf8_slice(std.buf.slice_mut(mut out, 0, n.to_u64()))?
+            return (text.clone(), "")
+        } catch {
+            std.Malformed { .. } => { return ("", "That folder's name cannot be read") }
+        }
+    }
+    for dialog in folder_dialogs(os, start) {
+        let cmd = std.sys.command(dialog.program)
+        for a in dialog.args { std.sys.arg(mut cmd, a) }
+        try {
+            let out = std.sys.Process.run_status(cmd)?
+            // Any other ending is the user closing the dialog.
+            let chose = match out.status {
+                .Code { code } => code == 0
+                _ => false
+            }
+            return (if chose { chosen_folder(out.stdout) } else { "" }, "")
+        } catch {
+            std.sys.IoError { .. } => { continue }
+        }
+    }
+    ("", "No folder dialog: install zenity or kdialog, or type the path")
+}
+
+/// Starts the first of `candidates` that can be started, detached from this process.
+pub fn start_first(candidates: Vec<Launch>) -> bool needs { std.sys.Process } {
+    for c in candidates {
+        let cmd = std.sys.command(c.program)
+        for a in c.args { std.sys.arg(mut cmd, a) }
+        std.sys.in_dir(mut cmd, c.cwd)
+        let started = false
+        try {
+            let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+                stdin: std.sys.StdinMode.Null
+                stdout: std.sys.Stream.Null
+                stderr: std.sys.Stream.Null
+                own_group: false
+                reset_sigpipe: true
+                detached: true
+            })?
+            match move std.sys.IoChild.detach(move child) {
+                .Ok(_) => { started = true }
+                // Only Windows can refuse to let go of a child; it is then ended.
+                .Err(e) => {
+                    let std.sys.IoDetachError { child: left, .. } = move e
+                    std.sys.IoChild.abort(move left)
+                }
+            }
+        } catch {
+            std.sys.IoError { .. } => { started = false }
+        }
+        if started { return true }
+    }
+    false
+}

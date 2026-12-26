@@ -7,8 +7,9 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y musl-dev
+        sudo=$(command -v sudo || true)
+        $sudo apt-get update
+        $sudo apt-get install -y musl-dev
     - name: Install Blood (Linux, macOS)
       if: runner.os != 'Windows'
       shell: bash
@@ -26,8 +27,13 @@ runs:
         $ErrorActionPreference = 'Stop'
         $script = Join-Path $env:RUNNER_TEMP 'install.ps1'
         Invoke-WebRequest -OutFile $script -Uri 'https://raw.githubusercontent.com/anomalyco/blood/f3fc22cb0beab5bef698feaf274a7d472deb61af/tools/install/install.ps1'
-        & pwsh -File $script -Version 0.0.23 -NoPathUpdate
-        if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed" }
+        # The download server now and then answers 503; the other systems' curl retries by itself.
+        foreach ($attempt in 1..4) {
+          & pwsh -File $script -Version 0.0.23 -NoPathUpdate
+          if ($LASTEXITCODE -eq 0) { break }
+          if ($attempt -eq 4) { throw "install.ps1 failed" }
+          Start-Sleep -Seconds (30 * $attempt)
+        }
         Join-Path $env:LOCALAPPDATA 'Programs\Blood\bin' | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
     - name: Version
       shell: bash

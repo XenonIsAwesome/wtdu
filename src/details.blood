@@ -1,0 +1,32 @@
+namespace wtdu
+
+/// The lines of a worktree's details (UI-3). Runs `git status` and `git log`.
+pub fn detail_lines(env: Vec<str>, w: Worktree, home: str, sep: str) -> Vec<str> needs { std.sys.Process } {
+    let lines: Vec<str> = []
+    let main_mark: str = if w.main { "  (this is the main checkout)" } else { "" }
+    lines.push("Path:    ${short_path(w.path, home, sep)}")
+    lines.push("Repo:    ${short_path(w.repo, home, sep)}$main_mark")
+    lines.push("Branch:  ${w.branch}")
+    lines.push("HEAD:    ${w.head}")
+    let size: str = if w.measured { fmt_size_trimmed(w.size) } else { "..." }
+    lines.push("Size:    $size")
+    if w.locked {
+        let reason = w.lock_reason.clone()
+        lines.push(if reason.len() > 0 { "Locked:  yes ($reason)" } else { "Locked:  yes" })
+    }
+    if w.missing {
+        lines.push("Missing: directory does not exist (prunable)")
+    } else {
+        let status = run_git(env, ["status", "--porcelain"], w.path, 0)
+        if !status.ok {
+            lines.push("Changes: ?")
+        } else if status.text.len() == 0 {
+            lines.push("Changes: clean")
+        } else {
+            lines.push("Changes: ${status.text.lines().len()} modified/untracked file(s)")
+        }
+        let log = run_git(env, ["log", "-1", "--format=%cr: %s"], w.path, 0)
+        if log.ok && log.text.len() > 0 { lines.push("Last:    ${log.text}") }
+    }
+    lines
+}

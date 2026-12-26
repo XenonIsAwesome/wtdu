@@ -21,7 +21,7 @@ cd "$tmp"
 version=$("$wtdu" --version | tr -d '\r')
 echo "$version"
 [[ ${version%%$'\n'*} =~ ^wtdu\ [0-9]+\.[0-9]+\.[0-9]+$ ]]
-pinned=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$root/package.blood")
+pinned=$(sed -n 's/^ *toolchain: "\(.*\)"$/\1/p' "$root/workspace.blood")
 grep -qx "compiler: blood $pinned" <<<"$version"
 grep -qxE 'os: (linux|macos|windows)' <<<"$version"
 grep -qxE 'arch: (x86_64|aarch64)' <<<"$version"

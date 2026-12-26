@@ -1,0 +1,300 @@
+namespace wtdu.gui
+
+priv fn area(r: ui.Rect) -> f32 { r.w * r.h }
+
+priv fn overlap(a: ui.Rect, b: ui.Rect) -> f32 {
+    let w = (if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }) - (if a.x > b.x { a.x } else { b.x })
+    let h = (if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }) - (if a.y > b.y { a.y } else { b.y })
+    if w <= 0.0 || h <= 0.0 { 0.0 } else { w * h }
+}
+
+priv fn close_to(a: f32, b: f32, within: f32) -> bool { a - b <= within && b - a <= within }
+
+priv fn inside_of(r: ui.Rect, outer: ui.Rect) -> bool {
+    r.x >= outer.x - 0.01 && r.y >= outer.y - 0.01 && r.x + r.w <= outer.x + outer.w + 0.01 && r.y + r.h <= outer.y + outer.h + 0.01
+}
+
+test "layout: areas are proportional, inside the parent and do not overlap" {
+    let room = ui.Rect.new(10.0, 20.0, 600.0, 400.0)
+    let values: Vec<f32> = [6.0, 6.0, 4.0, 3.0, 2.0, 2.0, 1.0]
+    let rects = squarify(values, room)
+    assert rects.len() == values.len()
+    for i in 0..rects.len() {
+        assert close_to(area(rects[i]), values[i] / 24.0 * area(room), 1.0)
+        assert inside_of(rects[i], room)
+        for j in 0..i { assert overlap(rects[i], rects[j]) < 0.5 }
+    }
+}
+
+test "layout: zero sizes and empty room give nothing" {
+    let none = squarify([], ui.Rect.new(0.0, 0.0, 10.0, 10.0))
+    assert none.len() == 0
+    let zero = squarify([0.0, 0.0], ui.Rect.new(0.0, 0.0, 10.0, 10.0))
+    assert zero.len() == 2 && zero[0].w == 0.0
+    let flat = squarify([1.0], ui.Rect.new(0.0, 0.0, 0.0, 10.0))
+    assert flat[0].w == 0.0
+}
+
+test "layout: items too small to show are merged into one block" {
+    let sizes: Vec<u64> = [100000, 100000]
+    for _ in 0..500 { sizes.push(3) }
+    let room = ui.Rect.new(0.0, 0.0, 200.0, 100.0)
+    let p = place(sizes, room)
+    assert p.kept == 2
+    for r in p.rects { assert r.w >= MIN_SIDE - 0.01 && r.h >= MIN_SIDE - 0.01 }
+    let .Some(block) = p.block else {
+        std.test.fail_msg("no block")
+        return
+    }
+    assert inside_of(block, room)
+}
+
+test "layout: a tiny remainder still gets a block wide enough to see" {
+    let p = place([1000000, 1], ui.Rect.new(0.0, 0.0, 100.0, 100.0))
+    assert p.kept == 1
+    let .Some(block) = p.block else {
+        std.test.fail_msg("no block")
+        return
+    }
+    assert block.w >= MIN_SIDE && block.h >= MIN_SIDE
+    assert p.rects[0].w >= 90.0
+}
+
+test "layout: a frame holds its children, and zero sizes are left out" {
+    let s = sample_state()
+    let room = ui.Rect.new(0.0, 0.0, 800.0, 500.0)
+    let cells = treemap(s.model, s.trees, node_ref(0), false, room)
+    assert cells.len() > 8
+    let missing = s.model.find(s.trees, "w:/s/work/api-gone", "/")
+    for i in 0..cells.len() {
+        assert inside_of(cells[i].rect, room)
+        assert missing != .Some(cells[i].r)
+        if cells[i].depth == 0 { continue }
+        // Its parent is the nearest earlier cell one level up.
+        let up = i
+        while up > 0 && cells[up].depth >= cells[i].depth { up -= 1 }
+        assert cells[up].kind == .Frame && inside_of(cells[i].rect, cells[up].rect)
+    }
+}
+
+test "layout: the deepest cell under a point wins, a label belongs to its frame" {
+    let s = sample_state()
+    let cells = treemap(s.model, s.trees, node_ref(0), false, ui.Rect.new(0.0, 0.0, 800.0, 500.0))
+    let first = cells[0]
+    assert first.kind == .Frame && first.header > 0.0
+    assert cell_at(cells, first.rect.x + 3.0, first.rect.y + 3.0) == .Some(0)
+    let .Some(deep) = cell_at(cells, first.rect.x + first.rect.w / 2.0, first.rect.y + first.rect.h / 2.0) else {
+        std.test.fail_msg("nothing there")
+        return
+    }
+    assert cells[deep].depth > 0
+    assert cell_at(cells, -1.0, -1.0) is .None
+}
+
+test "hierarchy: folders, projects and worktrees, with sizes summed" {
+    let s = sample_state()
+    let keys = row_keys(s)
+    for k in ["r:/s", "d:/s/work", "p:/s/work/api", "w:/s/work/api", "w:/s/work/api-feature", "w:/s/work/api-gone", "p:/s/tool"] {
+        assert has_key(s, k)
+    }
+    assert keys.len() > 0
+    let .Some(project) = s.model.find(s.trees, "p:/s/work/api", "/") else {
+        std.test.fail_msg("no project")
+        return
+    }
+    assert s.model.size(s.trees, project) == 7000 + 9010
+    assert s.model.nodes[project.h].missing == 1
+    let .Some(root) = s.model.find(s.trees, "r:/s", "/") else {
+        std.test.fail_msg("no root")
+        return
+    }
+    assert s.model.size(s.trees, root) == 7000 + 9010 + 500
+    assert s.model.nodes[0].size == 7000 + 9010 + 500 + 300
+}
+
+test "hierarchy: a repository outside every root goes under its own node" {
+    let s = sample_state()
+    let .Some(out) = s.model.find(s.trees, "o:", "/") else {
+        std.test.fail_msg("no outside node")
+        return
+    }
+    assert s.model.name(s.trees, out) == "Outside scanned folders"
+    assert has_key(s, "p:/elsewhere/lib") && has_key(s, "w:/s/linked")
+    let .Some(w) = s.model.find(s.trees, "w:/s/linked", "/") else {
+        std.test.fail_msg("no worktree")
+        return
+    }
+    // Outside the folder of its project, the real path shows.
+    assert s.model.name(s.trees, w) == "/s/linked"
+}
+
+test "hierarchy: nested worktrees, bare repositories and folder chains" {
+    let s = State { setup: Setup { home: "/home/u", sep: "/" } }
+    s.begin_scan(["/s"])
+    let bare = sample_worktree("/s/a/b/c/repo.git", "/s/a/b/c/repo.git")
+    bare.bare = true
+    s.apply(.Found { scan: s.scan, worktree: move bare })
+    s.apply(.Found { scan: s.scan, worktree: sample_worktree("/s/a/b/c/repo.git/nested", "/s/a/b/c/repo.git") })
+    s.apply(.Finished { scan: s.scan })
+    s.sync(0)
+    let .Some(folder) = s.model.find(s.trees, "d:/s/a/b/c", "/") else {
+        std.test.fail_msg("no folder")
+        return
+    }
+    assert s.model.name(s.trees, folder) == "a/b/c"
+    let .Some(nested) = s.model.find(s.trees, "w:/s/a/b/c/repo.git/nested", "/") else {
+        std.test.fail_msg("no nested")
+        return
+    }
+    assert s.model.name(s.trees, nested) == "repo.git/nested"
+}
+
+test "hierarchy: files resolve by path, and old scans are ignored" {
+    let s = sample_state()
+    let .Some(file) = s.model.find(s.trees, "f:/s/work/api/src/main.rs", "/") else {
+        std.test.fail_msg("no file")
+        return
+    }
+    assert s.model.name(s.trees, file) == "main.rs" && s.model.size(s.trees, file) == 4000
+    assert s.model.path(s.trees, file, "/") == "/s/work/api/src/main.rs"
+    assert s.model.find(s.trees, "f:/s/work/api/src/none", "/") is .None
+    s.apply(.Found { scan: s.scan - 1, worktree: sample_worktree("/s/old", "/s/old") })
+    assert s.board.wts.len() == 5
+}
+
+test "colors: the extensions with most bytes keep their slots" {
+    assert extension("a.RS") == "rs" && extension(".gitignore") == "" && extension("a.") == "" && extension("Makefile") == ""
+    let p = Palette {}
+    p.add(sample_tree("/x", [("a.rs", 100), ("b.png", 50)]))
+    let rs = p.slot("z.rs")
+    assert rs is .Some(_) && p.slot("z.txt") is .None
+    let files: Vec<(str, u64)> = []
+    for i in 0..11 { files.push(("f.e$i", 1000 + i)) }
+    p.add(sample_tree("/y", files))
+    // Thirteen extensions: the smallest goes grey, the others stay where they were.
+    assert p.slot("z.rs") == rs
+    assert p.slot("z.png") is .None
+    let used: Set<u64> = []
+    for i in 0..11 {
+        let .Some(slot) = p.slot("f.e$i") else {
+        std.test.fail_msg("e$i has no color")
+        return
+    }
+        assert !used.contains(slot)
+        let _ = used.insert(slot)
+    }
+}
+
+test "recent folders: newest first, no repeats, ten at most, damage ignored" {
+    let r = parse_recents("/a\t/b\n\n\t\n/c\n")
+    assert r.sets.len() == 2 && r.sets[0].len() == 2
+    r.add(["/c"])
+    assert r.sets.len() == 2 && r.sets[0][0] == "/c"
+    r.add(["/x\ty"])
+    r.add([])
+    assert r.sets.len() == 2
+    for i in 0..20 { r.add(["/n$i"]) }
+    assert r.sets.len() == RECENT_MAX && r.sets[0][0] == "/n19"
+    let again = parse_recents(r.render())
+    assert again.sets.len() == RECENT_MAX && again.render() == r.render()
+}
+
+test "recent folders: the state directory of each system" {
+    assert state_dir("linux", "/home/u", "", "") == "/home/u/.local/state/wtdu"
+    assert state_dir("linux", "/home/u", "/state", "") == "/state/wtdu"
+    assert state_dir("linux", "/home/u", "relative", "") == "/home/u/.local/state/wtdu"
+    assert state_dir("macos", "/Users/u", "/state", "") == "/Users/u/Library/Application Support/wtdu"
+    assert state_dir("windows", "C:\\Users\\u", "", "C:\\Users\\u\\AppData\\Local") == "C:\\Users\\u\\AppData\\Local\\wtdu"
+    assert state_dir("linux", "", "", "") == ""
+}
+
+test "recent folders: saved and loaded, a missing file is no error" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        let dir = "${tmp.path()}/state/wtdu"
+        defer std.test.TempDir.close_quiet(move tmp)
+        assert load_recents(dir).sets.len() == 0
+        let r = Recents {}
+        r.add(["/a", "/b"])
+        assert save_recents(dir, r)
+        assert load_recents(dir).render() == "/a\t/b\n"
+    }
+}
+
+test "folder suggestions complete what was typed" {
+    let names: Vec<str> = ["work", "Web", ".cache", "other"]
+    assert suggestions_from("~/w", names, "/").len() == 1
+    assert suggestions_from("~/", names, "/").len() == 3
+    assert suggestions_from("~/.", names, "/")[0] == "~/.cache"
+    assert suggestions_from("wo", names, "/")[0] == "work"
+}
+
+test "platform: paths travel as arguments, never in a shell string" {
+    let dir = "/s/a b; rm -rf x"
+    for os in ["linux", "macos", "windows"] {
+        let list = terminal_launches(os, "", dir)
+        assert list.len() > 0
+        for l in list {
+            assert l.cwd == dir
+            for a in l.args { assert a == dir || !a.contains("rm -rf") || a == "--working-directory=$dir" }
+        }
+        assert file_manager_launch(os, dir).args.len() == 1
+    }
+    assert terminal_launches("linux", "myterm", dir)[0].program == "myterm"
+    assert terminal_launches("windows", "", dir)[0].program == "wt.exe"
+}
+
+test "platform: macOS only reveals what could be a bundle" {
+    for dir in ["/s/build/Foo.app", "/s/x/Thing.prefPane"] {
+        let l = file_manager_launch("macos", dir)
+        assert l.args.len() == 2 && l.args[0] == "-R" && l.args[1] == dir
+    }
+    for dir in ["/s/work/api", "/s/.config", "/s/v1.2/src"] {
+        assert file_manager_launch("macos", dir).args.len() == 1
+    }
+}
+
+test "arguments: the flags of wtdu without the printing ones" {
+    try {
+        let o = parse_gui_args(["-e", "dist", "--missing", "-j", "4", "a", "b"])?
+        assert o.dirs.len() == 2 && !o.implied_dir && o.filters.missing && o.jobs == 4
+        assert parse_gui_args([])?.implied_dir
+    } catch {
+        wtdu.UsageError { message } => { std.test.fail_msg(message) }
+    }
+    for flag in ["-o", "--json", "--bench", "--nope"] {
+        let refused = false
+        try {
+            let _ = parse_gui_args([flag.clone()])?
+        } catch {
+            wtdu.UsageError { .. } => { refused = true }
+        }
+        assert refused
+    }
+}
+
+test "folder dialogs: the folder travels as an argument, and what comes back loses its line end" {
+    let mac = folder_dialogs("macos", "/Users/a/it's here")
+    assert mac.len() == 1 && mac[0].program == "/usr/bin/osascript"
+    assert mac[0].args[mac[0].args.len() - 1] == "/Users/a/it's here"
+    assert !mac[0].args[3].contains("here")
+    let linux = folder_dialogs("linux", "/home/a")
+    assert linux.len() == 2 && linux[0].program == "zenity" && linux[1].program == "kdialog"
+    assert folder_dialogs("windows", "C:\\code").len() == 0
+    assert chosen_folder("/home/a/code\n") == "/home/a/code"
+    assert chosen_folder("/Users/a/code/\r\n") == "/Users/a/code"
+    assert chosen_folder("/\n") == "/"
+    assert chosen_folder("") == ""
+}
+
+test "status: an empty scan says whether nothing was there or git refused it" {
+    let s = State {}
+    s.begin_scan(["/nowhere"])
+    s.apply(.Walking { scan: s.scan, dirs: 7, found: 0 })
+    s.apply(.Finished { scan: s.scan })
+    assert status_text(s) == "No git repositories found (7 directories searched)"
+    s.begin_scan(["/nowhere"])
+    s.apply(.Unreadable { scan: s.scan, why: "fatal: detected dubious ownership" })
+    s.apply(.Finished { scan: s.scan })
+    assert status_text(s) == "0 worktrees found. git could not read 1 repositories: fatal: detected dubious ownership"
+}

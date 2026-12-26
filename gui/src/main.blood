@@ -1,0 +1,345 @@
+namespace wtdu.gui
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.os.Libc, std.tasks.PoolTasks, NativeShell } {
+        run()
+    }
+}
+
+priv fn warn(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+/// Prints to stdout and gives the exit status.
+priv fn emit(text: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str("$text\n").view_of())?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1
+    }
+}
+
+pub fn usage_line() -> str {
+    "usage: wtdu-gui [-h] [--version] [-j N] [-e NAME] [--no-default-excludes] [-f REGEX] [--no-bare] [--missing] [--locked] [--linked] [dirs ...]"
+}
+
+pub fn help_text() -> str {
+    let lines: Vec<str> = [
+        usage_line(),
+        "",
+        "A window showing the disk usage of the git worktrees of all repos under some folders.",
+        "",
+        "positional arguments:",
+        "  dirs                  folders to scan; without any, the window asks",
+        "",
+        "options:",
+        "  -h, --help            show this help message and exit",
+        "  --version             print the version, compiler, OS and CPU, and exit",
+        "  -j N, --jobs N        directory scanning threads, up to 32",
+        "  -e NAME, --exclude NAME",
+        "                        additional directory name to skip while scanning (repeatable)",
+        "  --no-default-excludes",
+        "                        also descend into node_modules, .cache, .venv, ...",
+        "  -f REGEX, --filter REGEX, --no-bare, --missing, --locked, --linked",
+        "                        start with these filters, as in wtdu",
+        "",
+    ]
+    std.text.join(lines, "\n")
+}
+
+priv fn var_of(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name).unwrap_or("") }
+
+/// The options of `wtdu`, without the ones that print instead of showing.
+pub fn parse_gui_args(args: Vec<str>) -> wtdu.Options fails { wtdu.UsageError } {
+    let o = wtdu.parse_args(args)?
+    if o.text { fail wtdu.UsageError { message: "unrecognized arguments: -o" } }
+    if o.json { fail wtdu.UsageError { message: "unrecognized arguments: --json" } }
+    if o.bench { fail wtdu.UsageError { message: "unrecognized arguments: --bench" } }
+    o
+}
+
+/// The git to use: `git` from `PATH`, or on macOS one from where Homebrew puts it, which a
+/// program started from the Finder does not have on its `PATH`.
+priv fn find_git(mut env: Vec<str>) -> bool needs { std.sys.Process } {
+    if wtdu.git_available(env) { return true }
+    if wtdu.os_name() != "macos" { return false }
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        let with: Vec<str> = [e.clone() for e in env]
+        with.push("${wtdu.GIT_PROGRAM_KEY}=$dir/git")
+        if wtdu.git_available(with) {
+            env.push("${wtdu.GIT_PROGRAM_KEY}=$dir/git")
+            return true
+        }
+    }
+    false
+}
+
+/// How many scans can be in flight: the current one and superseded ones still waiting for git.
+priv const SCANNERS: u64 = 3
+/// Workers for everything else, so a slow `git log` does not hold up opening a folder.
+priv const HELPERS: u64 = 2
+
+priv fn run() -> u8 needs {
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost, NativeShell,
+} {
+    let options = wtdu.Options {}
+    try {
+        options = parse_gui_args(std.os.args())?
+    } catch {
+        wtdu.UsageError { message } => {
+            warn(usage_line())
+            warn("wtdu-gui: error: $message")
+            return 2
+        }
+    }
+    if options.help {
+        return emit(help_text())
+    }
+    if options.version {
+        return emit("wtdu-gui ${wtdu.version_text(wtdu.arch_name())}".replace("wtdu-gui wtdu ", "wtdu-gui ").trim_end())
+    }
+
+    let home = wtdu.home_dir()
+    let os = wtdu.os_name()
+    let sep = wtdu.path_sep()
+    let roots: Vec<str> = []
+    if !options.implied_dir {
+        for arg in options.dirs {
+            let root = wtdu.absolute_root(arg, home)
+            if !wtdu.is_dir(root) {
+                warn("wtdu-gui: not a directory: $root")
+                return 1
+            }
+            roots.push(root)
+        }
+    }
+    let env = wtdu.git_environment()
+    let have_git = find_git(mut env)
+    let terminal = std.sys.Stdio.is_tty(0) || std.sys.Stdio.is_tty(2)
+    if !have_git {
+        warn("wtdu-gui: git not found on PATH")
+        if terminal { return 1 }
+    }
+
+    let sh = ui.Window.open(1200.0, 800.0, "wtdu", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() {
+        warn("wtdu-gui: cannot open a window (is a display and a Vulkan, Metal or Direct3D 12 driver available?)")
+        return 1
+    }
+    sh.set_min_size(800.0, 600.0)
+    let _ = NativeShell.set_window_icon()
+
+    let state_path = state_dir(os, home, var_of("XDG_STATE_HOME"), var_of("LOCALAPPDATA"))
+    let state = State {
+        setup: Setup {
+            env
+            home: home.clone()
+            sep: sep.clone()
+            excludes: wtdu.exclude_set(options.excludes, options.no_default_excludes)
+            jobs: options.jobs
+        }
+        filters: options.filters
+    }
+    state.filter_text = state.filters.pattern_text()
+    state.recents = load_recents(state_path)
+    // Started from a terminal, the field offers where it was started.
+    state.setup.prefill = wtdu.short_path(if terminal { wtdu.absolute_root(".", home) } else { home.clone() }, home, sep)
+    state.path_text = state.setup.prefill.clone()
+    if !have_git {
+        state.message_box(.Error, "git was not found", ["wtdu needs git on the PATH. Install git, then start wtdu again."])
+    } else if roots.len() > 0 {
+        state.begin_scan(roots)
+        // Folders given on the command line are recent ones too.
+        let _ = save_recents(state_path, state.recents)
+    } else {
+        state.focus_path = true
+    }
+    let status: u8 = if have_git { 0u8 } else { 1u8 }
+    event_loop(mut sh, mut state, state_path, os, var_of("TERMINAL"), status)
+}
+
+/// Runs the window until it is closed or asked to quit. Ends the process itself, so that leaving
+/// never waits for a scan or a git call in progress.
+const REPRESENT_NS: u64 = 2_000_000_000
+
+priv fn event_loop(
+    mut sh: ui.Window,
+    mut s: State,
+    state_path: str,
+    os: str,
+    terminal: str,
+    status: u8,
+) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost, NativeShell } {
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
+    let requests: std.sync.Channel<wtdu.ScanRequest> = std.sync.Channel.new(0)
+    let events: std.sync.Channel<wtdu.ScanEvent> = std.sync.Channel.new(0)
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(0)
+    let replies: std.sync.Channel<Reply> = std.sync.Channel.new(0)
+    let live: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    let timer = std.time.Timer.start()
+    let pending = 0u64
+    let presented_at = 0u64
+    let quit = false
+    scope {
+        let workers = fork {
+            let _ = std.tasks.run_workers(SCANNERS + HELPERS) { index =>
+                loop {
+                    try {
+                        if index < SCANNERS {
+                            let next = requests.recv()?
+                            let _ = wtdu.run_scan(next, live, events)
+                        } else {
+                            let job = jobs.recv()?
+                            match move replies.try_send(run_any(move job)) {
+                                .Ok(_) => {}
+                                .Err(_) => {}
+                            }
+                        }
+                    } catch {
+                        std.sync.ChannelClosed { .. } => { break }
+                    }
+                }
+            }
+        }
+        let inbox = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+        loop {
+            // Effects first: the state may have some before any input.
+            let todo = move s.effects
+            s.effects = []
+            for effect in todo {
+                match effect {
+                    .Start { dirs } => {
+                        let found: Vec<str> = []
+                        let missing = ""
+                        for d in dirs {
+                            let root = wtdu.absolute_root(d, s.setup.home)
+                            if wtdu.is_dir(root) { found.push(root) } else { missing = root }
+                        }
+                        if missing.len() > 0 {
+                            s.folder_error = "Not a directory: $missing"
+                        } else {
+                            s.begin_scan(found)
+                            let _ = save_recents(state_path, s.recents)
+                        }
+                        s.dirty = true
+                    }
+                    .Scan { request } => {
+                        live.store(request.scan, std.sync.Ordering.Release)
+                        match move requests.try_send(request.clone()) {
+                            .Ok(_) => {}
+                            .Err(_) => {}
+                        }
+                    }
+                    .Cancel => { live.store(0, std.sync.Ordering.Release) }
+                    .Details { worktree } => {
+                        pending += send(jobs, .Details {
+                            env: s.setup.env.clone()
+                            worktree: worktree.clone()
+                            home: s.setup.home.clone()
+                            sep: s.setup.sep.clone()
+                        })
+                    }
+                    .Pick { typed } => {
+                        pending += send(jobs, .Pick { typed: typed.clone(), home: s.setup.home.clone(), os: os.clone() })
+                    }
+                    .Suggest { text } => {
+                        pending += send(jobs, .Suggest { text: text.clone(), home: s.setup.home.clone(), sep: s.setup.sep.clone() })
+                    }
+                    .Remove { target, force } => {
+                        pending += send(jobs, .Remove {
+                            env: s.setup.env.clone()
+                            target: wtdu.Target {
+                                path: target.path.clone()
+                                repo: target.repo.clone()
+                                main: target.main
+                                bare: target.bare
+                                locked: target.locked
+                                lock_reason: target.lock_reason.clone()
+                            }
+                            force
+                        })
+                    }
+                    .Shell { dir } => {
+                        pending += send(jobs, .Shell { dir: dir.clone(), os: os.clone(), terminal: terminal.clone() })
+                    }
+                    .Open { dir } => { pending += send(jobs, .Open { dir: dir.clone(), os: os.clone() }) }
+                    .Copy { text } => {
+                        s.message = if sh.clipboard_write(text) { "Copied $text" } else { "Cannot reach the clipboard" }
+                        s.dirty = true
+                    }
+                    .Quit => { quit = true }
+                }
+            }
+
+            // A bounded batch, so that a flood of results never holds up input.
+            let taken = 0u64
+            while taken < 4000 && events.try_recv() is .Ok(ev) {
+                s.apply(move ev)
+                s.dirty = true
+                taken += 1
+            }
+            while replies.try_recv() is .Ok(reply) {
+                if pending > 0 { pending -= 1 }
+                match move reply {
+                    .Details { path, lines } => { s.details_ready(path, move lines) }
+                    .Suggested { text, found } => { s.suggested(text, move found) }
+                    .Picked { path, failure } => { s.picked(path, failure) }
+                    .Removed { attempt } => { s.removal_done(move attempt) }
+                    .Launched { ok, failure } => {
+                        if !ok { s.message = failure.clone() }
+                    }
+                }
+                s.dirty = true
+            }
+            let size = w.vp()
+            if s.resize(size.w, size.h) { s.dirty = true }
+            s.sync(timer.elapsed_ns())
+            if s.dirty {
+                s.dirty = false
+                w.invalidate()
+            }
+            let kind = w.step_host_with(s, mut sh, draw)
+            // A frame nobody changed is not drawn again, except now and then in case the window
+            // system lost it (uncovered windows are not always announced).
+            let now = timer.elapsed_ns()
+            if !(kind is .Idle) || w.wants_frame() || now >= presented_at + REPRESENT_NS {
+                sh.present(mut w, kind, w.wants_frame())
+                presented_at = now
+            }
+            if take_focus(mut s) is .Some(id) {
+                w.input_with(mut s, ui.Input.Focus { id }, draw, on)
+            }
+            if quit { break }
+            if s.effects.len() > 0 { continue }
+
+            let busy = s.scanning() || pending > 0 || s.model_stale || taken > 0
+            let wait: u64 = if taken >= 4000 { 0u64 } else if busy { 30u64 } else { 250u64 }
+            let slots = std.buf.slice_mut(mut inbox, 0, 16)
+            let open = sh.poll_inputs_with(wait, mut slots, mut w, mut s, ui.OutlineText {}, draw, on)
+            if !open { break }
+        }
+        // Leaving the process here gives up the scan and any git call at once.
+        live.store(0, std.sync.Ordering.Release)
+        sh.close()
+        std.sys.Process.exit(status)
+        // Not reached; the scope wants its fork joined on every path.
+        std.sync.Channel.close(requests)
+        std.sync.Channel.close(jobs)
+        let _ = workers.join_ok()
+    }
+    while events.try_recv() is .Ok(_) {}
+    while replies.try_recv() is .Ok(_) {}
+    while requests.try_recv() is .Ok(_) {}
+    while jobs.try_recv() is .Ok(_) {}
+    std.sync.Channel.release(move requests)
+    std.sync.Channel.release(move events)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move replies)
+    status
+}
+
+priv fn send(jobs: std.sync.Channel<Job>, move job: Job) -> u64 {
+    match move jobs.try_send(move job) {
+        .Ok(_) => 1u64
+        .Err(_) => 0u64
+    }
+}

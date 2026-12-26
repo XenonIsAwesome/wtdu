@@ -1,7 +1,6 @@
 Package {
     name: "wtdu"
-    version: "0.1.0"
-    toolchain: "0.0.23"
+    version: "0.2.0"
     entry: "wtdu.main"
     caps: [.Fs, .Process, .Env, .Stdio, .Tty, .Clock, .Scheduler]
     ffi: Ffi {}

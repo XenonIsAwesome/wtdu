@@ -1,0 +1,224 @@
+namespace wtdu.gui
+
+@derive(std.Eq, Copy)
+pub enum CellKind {
+    /// A container drawn around its children.
+    Frame
+    /// A file, or a container with no room to show what is in it.
+    Leaf
+    /// Items too small to show, merged; `r` is the container they belong to.
+    Small
+}
+
+/// One rectangle of the treemap. Parents come before their children.
+@derive(Copy)
+pub struct Cell {
+    pub r: Ref
+    pub rect: ui.Rect
+    pub depth: u32
+    pub kind: CellKind
+    /// How many items a `Small` block stands for.
+    pub count: u64
+    /// The height of a frame's label strip; 0 when there is no room for one.
+    pub header: f32
+}
+
+/// Below this side an item is merged into the small-items block.
+pub const MIN_SIDE: f32 = 3.0
+pub const HEADER_H: f32 = 18.0
+/// More cells than this are not told apart on any screen.
+pub const MAX_CELLS: u64 = 40000
+
+fn min_side(r: ui.Rect) -> f32 { if r.w < r.h { r.w } else { r.h } }
+
+/// The worst aspect ratio of a row of areas laid along a side of length `side`.
+fn worst(sum: f32, smallest: f32, largest: f32, side: f32) -> f32 {
+    let s2 = sum * sum
+    let w2 = side * side
+    let a = w2 * largest / s2
+    let b = s2 / (w2 * smallest)
+    if a > b { a } else { b }
+}
+
+/// Lays `values` (all positive, best given largest first) into `area` with areas proportional to
+/// them, keeping the rectangles as square as it can (Bruls, Huizing and van Wijk).
+pub fn squarify(values: Vec<f32>, area: ui.Rect) -> Vec<ui.Rect> {
+    let out: Vec<ui.Rect> = []
+    let total: f32 = 0.0
+    for v in values { total += v }
+    if total <= 0.0 || area.w <= 0.0 || area.h <= 0.0 {
+        for _ in values { out.push(ui.Rect.new(area.x, area.y, 0.0, 0.0)) }
+        return out
+    }
+    let scale = area.w * area.h / total
+    let x = area.x
+    let y = area.y
+    let w = area.w
+    let h = area.h
+    let i = 0u64
+    let n = values.len()
+    while i < n {
+        let side = if w < h { w } else { h }
+        let sum = values[i] * scale
+        let smallest = sum
+        let largest = sum
+        let end = i + 1
+        while end < n && side > 0.0 {
+            let v = values[end] * scale
+            let lo = if v < smallest { v } else { smallest }
+            let hi = if v > largest { v } else { largest }
+            if worst(sum + v, lo, hi, side) > worst(sum, smallest, largest, side) { break }
+            sum += v
+            smallest = lo
+            largest = hi
+            end += 1
+        }
+        // The row fills the shorter side; the last one takes exactly what is left.
+        if w >= h {
+            let thick = if end == n || h <= 0.0 { w } else { sum / h }
+            let at = y
+            for k in i..end {
+                let len = if k + 1 == end { y + h - at } else if thick > 0.0 { values[k] * scale / thick } else { 0.0 }
+                out.push(ui.Rect.new(x, at, thick, len))
+                at += len
+            }
+            x += thick
+            w -= thick
+        } else {
+            let thick = if end == n || w <= 0.0 { h } else { sum / w }
+            let at = x
+            for k in i..end {
+                let len = if k + 1 == end { x + w - at } else if thick > 0.0 { values[k] * scale / thick } else { 0.0 }
+                out.push(ui.Rect.new(at, y, len, thick))
+                at += len
+            }
+            y += thick
+            h -= thick
+        }
+        i = end
+    }
+    out
+}
+
+/// The placement of one container's items: `rects` are those of the `kept` largest, and `block`,
+/// when items were merged, holds the rest.
+pub struct Placed {
+    pub kept: u64
+    pub rects: Vec<ui.Rect>
+    pub block: Option<ui.Rect>
+}
+
+/// Places sizes (largest first, all positive) in `area`, merging those that would come out
+/// narrower than `MIN_SIDE` into one block, which is kept wide enough to be seen.
+pub fn place(sizes: Vec<u64>, area: ui.Rect) -> Placed {
+    let n = sizes.len()
+    let total: f32 = 0.0
+    for s in sizes { total += s.to_f32() }
+    let kept = 0u64
+    if total > 0.0 {
+        // An item smaller than the smallest square can never be wide enough.
+        let floor = MIN_SIDE * MIN_SIDE * total / (area.w * area.h)
+        while kept < n && sizes[kept].to_f32() >= floor { kept += 1 }
+    }
+    loop {
+        let values: Vec<f32> = []
+        for i in 0..kept { values.push(sizes[i].to_f32()) }
+        let rest: f32 = 0.0
+        for i in kept..n { rest += sizes[i].to_f32() }
+        if kept < n {
+            // The block is never thinner than can be seen, even if that overstates it a little:
+            // the alternative is to fold large items into it.
+            let side = if area.w < area.h { area.w } else { area.h }
+            let all = total
+            let floor = 1.5 * MIN_SIDE * side / (area.w * area.h) * all
+            values.push(if rest < floor { floor } else { rest })
+        }
+        let rects = squarify(values, area)
+        let bad = 0u64
+        for i in 0..kept {
+            if min_side(rects[i]) < MIN_SIDE - 0.01 { bad += 1 }
+        }
+        let thin_block = kept < n && min_side(rects[kept]) < MIN_SIDE - 0.01
+        if (bad == 0 && !thin_block) || kept == 0 {
+            let block: Option<ui.Rect> = if kept < n { .Some(rects[kept]) } else { .None }
+            let shown: Vec<ui.Rect> = []
+            for i in 0..kept { shown.push(rects[i]) }
+            return Placed { kept, rects: shown, block }
+        }
+        let drop = if bad > 0 { bad } else { 1 + kept / 16 }
+        kept = if drop >= kept { 0u64 } else { kept - drop }
+    }
+}
+
+/// The treemap of `root` in `area`. With `frame_root` the root itself is drawn as the outermost
+/// frame; without it its children fill the area.
+pub fn treemap(m: Model, trees: Trees, root: Ref, frame_root: bool, area: ui.Rect) -> Vec<Cell> {
+    let out: Vec<Cell> = []
+    if area.w < MIN_SIDE || area.h < MIN_SIDE || m.size(trees, root) == 0 { return out }
+    if frame_root {
+        lay(m, trees, root, area, 0, mut out)
+    } else {
+        fill(m, trees, root, area, 0, mut out)
+    }
+    out
+}
+
+fn lay(m: Model, trees: Trees, r: Ref, rect: ui.Rect, depth: u32, mut out: Vec<Cell>) {
+    let kind = m.kind(trees, r)
+    let header: f32 = if kind != .File && rect.w >= 40.0 && rect.h >= 30.0 { HEADER_H } else { 0.0 }
+    let inset: f32 = if rect.w >= 24.0 && rect.h >= 24.0 { 2.0 } else { 1.0 }
+    let top = if header > 0.0 { header } else { inset }
+    let inner = ui.Rect.new(rect.x + inset, rect.y + top, rect.w - 2.0 * inset, rect.h - top - inset)
+    let open = kind != .File && m.has_kids(trees, r) && inner.w >= MIN_SIDE && inner.h >= MIN_SIDE && out.len() < MAX_CELLS
+    if kind == .File {
+        out.push(Cell { r, rect, depth, kind: .Leaf, count: 1, header: 0.0 })
+        return
+    }
+    out.push(Cell { r, rect, depth, kind: if open { .Frame } else { .Leaf }, count: 1, header })
+    if open { fill(m, trees, r, inner, depth + 1, mut out) }
+}
+
+fn fill(m: Model, trees: Trees, r: Ref, area: ui.Rect, depth: u32, mut out: Vec<Cell>) {
+    let kids = m.sorted(trees, r, .Size, true)
+    // Unmeasured nodes sort last, so zero sizes may be anywhere: leave them all out.
+    let shown: Vec<Ref> = []
+    let sizes: Vec<u64> = []
+    for k in kids {
+        let s = m.size(trees, k)
+        if s > 0 {
+            shown.push(k)
+            sizes.push(s)
+        }
+    }
+    let ordered = true
+    for i in 1..sizes.len() {
+        if sizes[i] > sizes[i - 1] { ordered = false }
+    }
+    if !ordered {
+        let order: Vec<u64> = [i for i in 0..sizes.len()]
+        order.sort_by { (a: u64, b: u64) -> Ordering => sizes[b].cmp(sizes[a]) }
+        let by_size: Vec<Ref> = [shown[i] for i in order]
+        let values: Vec<u64> = [sizes[i] for i in order]
+        shown = by_size
+        sizes = values
+    }
+    if sizes.len() == 0 { return }
+    let placed = place(sizes, area)
+    for i in 0..placed.kept {
+        lay(m, trees, shown[i], placed.rects[i], depth, mut out)
+    }
+    if placed.block is .Some(b) {
+        out.push(Cell { r, rect: b, depth, kind: .Small, count: sizes.len() - placed.kept, header: 0.0 })
+    }
+}
+
+/// The deepest cell under a point. A point on a frame's label or border belongs to the frame.
+pub fn cell_at(cells: Vec<Cell>, x: f32, y: f32) -> Option<u64> {
+    let i = cells.len()
+    while i > 0 {
+        i -= 1
+        let r = cells[i].rect
+        if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { return .Some(i) }
+    }
+    .None
+}

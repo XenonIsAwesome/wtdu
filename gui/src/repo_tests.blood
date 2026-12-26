@@ -1,0 +1,247 @@
+namespace wtdu.gui
+
+/// Runs a real scan of the fixture's `scan` folder into a window state.
+priv fn scanned(f: wtdu.Fixture, tree: bool) -> State needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks,
+} {
+    let s = State { setup: Setup { env: f.env.clone(), home: f.root.clone(), sep: wtdu.path_sep(), excludes: wtdu.exclude_set([], false) } }
+    rescan(f, mut s, tree)
+    s
+}
+
+priv fn rescan(f: wtdu.Fixture, mut s: State, tree: bool) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.Process, std.os.Libc, std.tasks.Tasks,
+} {
+    s.effects = []
+    s.begin_scan([f.path("scan")])
+    let events: std.sync.Channel<wtdu.ScanEvent> = std.sync.Channel.new(0)
+    let live: std.sync.Atomic<u64> = std.sync.Atomic.new(s.scan)
+    let todo = move s.effects
+    s.effects = []
+    for e in todo {
+        if e is .Scan { request } {
+            let r = request.clone()
+            r.tree = tree
+            let _ = wtdu.run_scan(r, live, events)
+        }
+    }
+    while events.try_recv() is .Ok(ev) { s.apply(move ev) }
+    std.sync.Channel.release(move events)
+    s.sync(RELAYOUT_NS)
+    s.effects = []
+}
+
+/// Carries out the removals the state asks for, as the workers do.
+priv fn run_removals(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    loop {
+        let todo = move s.effects
+        s.effects = []
+        let ran = false
+        for e in todo {
+            if e is .Remove { target, force } {
+                let job = Job.Remove {
+                    env: s.setup.env.clone()
+                    target: wtdu.Target {
+                        path: target.path.clone()
+                        repo: target.repo.clone()
+                        main: target.main
+                        bare: target.bare
+                        locked: target.locked
+                        lock_reason: target.lock_reason.clone()
+                    }
+                    force
+                }
+                if run_job(move job) is .Removed { attempt } {
+                    s.removal_done(move attempt)
+                    ran = true
+                }
+            }
+        }
+        if !ran { break }
+    }
+}
+
+/// Every file under `dir`, apart from git's own directories.
+priv fn files_under(dir: str, sep: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list(dir)? {
+        if e.name == ".git" { continue }
+        let path = wtdu.join_path(dir, e.name, sep)
+        if e.kind is .Dir { files_under(path, sep, mut out)? } else { out.push(path) }
+    }
+}
+
+priv fn repo_fixture(root: str) -> wtdu.Fixture needs { std.test.Asserts, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let f = wtdu.Fixture { root: root.clone(), env: wtdu.fixture_env(root) }
+    f.repo("scan/repo", 5000)?
+    f.worktree("scan/repo", "scan/clean", "clean")
+    f.worktree("scan/repo", "scan/dirty", "dirty")
+    f.write("scan/dirty/untracked", 3000)?
+    f.worktree("scan/repo", "scan/locked", "locked")
+    f.git("scan/repo", ["worktree", "lock", "--reason", "keep me", f.path("scan/locked")])
+    f.worktree("scan/repo", "scan/repo/inner", "inner")
+    std.sys.Fs.make_dir_all(f.path("scan/other/deep"))?
+    f.write("scan/other/deep/precious", 42)?
+    f
+}
+
+test "removal: nothing goes except through git worktree remove, one consent at a time" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = repo_fixture(root)?
+        let s = scanned(f, true)
+        let before: Vec<str> = []
+        files_under(f.path("scan"), s.setup.sep, mut before)?
+
+        for rel in ["scan/clean", "scan/dirty", "scan/locked"] { s.toggle_mark(f.path(rel)) }
+        s.update(.Remove)
+        assert s.dialog == .Confirm
+        s.update(.ConfirmRemove)
+        run_removals(mut s)
+        // Largest first: the dirty one asks, and is declined.
+        let forced = 0u64
+        let declined = false
+        while s.dialog == .Force {
+            let dirty = s.lines[0].contains("dirty")
+            if dirty {
+                declined = true
+                s.update(.Skip)
+            } else {
+                assert s.lines[2].contains("") && std.text.join(s.lines, "\n").contains("keep me")
+                forced += 1
+                s.update(.ForceRemove)
+            }
+            run_removals(mut s)
+        }
+        assert declined && forced == 1
+        assert s.dialog == .Message && s.lines[0] == "Removed: 2  Skipped: 1  Failed: 0"
+        assert !wtdu.is_dir(f.path("scan/clean")) && !wtdu.is_dir(f.path("scan/locked"))
+
+        let after: Vec<str> = []
+        files_under(f.path("scan"), s.setup.sep, mut after)?
+        let kept: Set<str> = []
+        for p in after { let _ = kept.insert(p.clone()) }
+        for p in before {
+            let removed = inside(p, f.path("scan/clean"), s.setup.sep) || inside(p, f.path("scan/locked"), s.setup.sep)
+            assert kept.contains(p) != removed
+        }
+        assert wtdu.is_dir(f.path("scan/dirty")) && wtdu.is_dir(f.path("scan/repo/inner"))
+        assert s.marks.len() == 1
+        assert s.model.find(s.trees, "w:${f.path("scan/clean")}", s.setup.sep) is .None
+    }
+}
+
+test "totals: the window's sizes are those of wtdu --json" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = repo_fixture(root)?
+        let gui = scanned(f, true)
+        // What `--json` measures with: the same scan keeping no trees.
+        let cli = scanned(f, false)
+        assert gui.board.wts.len() == 5 && cli.board.wts.len() == 5
+        for a in cli.board.wts {
+            let at = gui.board_index(a.path)
+            assert at != NONE && gui.board.wts[at].size == a.size
+            let .Some(r) = gui.model.find(gui.trees, "w:${a.path}", gui.setup.sep) else {
+                std.test.fail_msg("missing ${a.path}")
+                return
+            }
+            assert gui.model.size(gui.trees, r) == a.size
+            assert gui.trees.list[gui.trees.index(a.path)].total() == a.size
+        }
+        let total = wtdu.total_bytes(cli.board.wts, wtdu.report_order(cli.board.wts, wtdu.Filters {}, gui.setup.home, gui.setup.sep))
+        assert gui.model.nodes[0].size == total
+    }
+}
+
+/// Draws the state into an image file.
+priv fn shoot(mut s: State, path: str) -> bool needs { ui.WindowHost } {
+    let sh = ui.Window.open(1200.0, 800.0, "wtdu", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return false }
+    let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
+    let _ = s.resize(1200.0, 800.0)
+    s.sync(RELAYOUT_NS * 2)
+    let kind = w.step_host_with(s, mut sh, draw)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    if take_focus(mut s) is .Some(id) {
+        w.input_with(mut s, ui.Input.Focus { id }, draw, on)
+        w.invalidate()
+        let again = w.step_host_with(s, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, again, false)
+    }
+    let ok = sh.screenshot(path)
+    sh.close()
+    ok
+}
+
+priv fn demo_fixture(root: str) -> wtdu.Fixture needs { std.test.Asserts, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let f = wtdu.Fixture { root: root.clone(), env: wtdu.fixture_env(root) }
+    let repos: Vec<(str, u64)> = [("scan/work/api", 90000), ("scan/work/web", 40000), ("scan/personal/dotfiles", 8000)]
+    let sources: Vec<(str, u64)> = [("src/server.rs", 3), ("src/routes.rs", 1), ("assets/logo.png", 2), ("docs/guide.md", 1), ("data/seed.json", 1)]
+    for (repo, size) in repos {
+        f.repo(repo, size)?
+        for (name, share) in sources {
+            let parts: Vec<str> = []
+            for p in name.split("/") { parts.push(p.clone()) }
+            std.sys.Fs.make_dir_all(f.path("$repo/${parts[0]}"))?
+            f.write("$repo/$name", size * share)?
+        }
+        f.git(repo, ["add", "-A"])
+        f.git(repo, ["commit", "-q", "-m", "Add the sources"])
+    }
+    f.worktree("scan/work/api", "scan/work/api-login", "feature/login")
+    f.write("scan/work/api-login/capture.mp4", 900000)?
+    f.worktree("scan/work/api", "scan/work/api-hotfix", "hotfix/crash")
+    f.git("scan/work/api", ["worktree", "lock", "--reason", "release in progress", f.path("scan/work/api-hotfix")])
+    f.worktree("scan/work/web", "scan/work/web-redesign", "redesign")
+    for i in 0..300 { f.write("scan/work/web-redesign/data/part$i.json", 900)? }
+    f
+}
+
+/// Renders the screens into the folder `WTDU_SHOTS` names, or into a temporary one.
+test "screenshots: the folder screen, the window, a zoomed view and the removal dialog" {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks, ui.WindowHost } {
+        let tmp = std.test.TempDir.new()?
+        let root: str = tmp.path().clone()
+        defer std.test.TempDir.close_quiet(move tmp)
+        let f = demo_fixture(root)?
+        let shots = std.sys.Env.var("WTDU_SHOTS").unwrap_or("")
+        let out = if shots.len() > 0 { shots } else { "$root/shots" }
+        std.sys.Fs.make_dir_all(out)?
+        let s = scanned(f, true)
+
+        s.update(.Folders)
+        s.recents = parse_recents("${f.path("scan/work")}\t${f.path("scan/personal")}\n${f.path("scan")}\n")
+        s.setup.prefill = "~/scan"
+        s.path_text = "~/scan"
+        assert shoot(mut s, "$out/folders.png")
+
+        rescan(f, mut s, true)
+        let login = "w:${f.path("scan/work/api-login")}"
+        let .Some(r) = s.model.find(s.trees, login, s.setup.sep) else {
+            std.test.fail_msg("no login worktree")
+            return
+        }
+        s.reveal(r)
+        for e in s.effects {
+            if e is .Details { worktree } {
+                let lines = wtdu.detail_lines(s.setup.env, worktree, s.setup.home, s.setup.sep)
+                s.details_ready(worktree.path, lines)
+                break
+            }
+        }
+        assert shoot(mut s, "$out/main.png")
+
+        s.zoom_into(r)
+        assert shoot(mut s, "$out/zoomed.png")
+
+        s.zoom = ""
+        s.cells_stale = true
+        s.update(.Remove)
+        assert s.dialog == .Confirm
+        assert shoot(mut s, "$out/remove.png")
+    }
+}

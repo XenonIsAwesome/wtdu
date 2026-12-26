@@ -65,7 +65,9 @@ pub fn attempt_removal(env: Vec<str>, t: Target, force: u64) -> Attempt needs { 
     .Escalate { force: next, question }
 }
 
-/// A removal in progress: one confirmation for the batch, then one per forced removal.
+/// A removal in progress: one confirmation for the batch, then one per forced removal. Both
+/// front ends drive it: take `current`, run `attempt_removal`, hand the result to `apply`, and
+/// while that returns `.Ask`, ask before going on.
 pub struct Removal {
     pub queue: Vec<Target> = []
     pub at: u64 = 0
@@ -78,4 +80,110 @@ pub struct Removal {
 
 pub fn Removal.summary(r: Removal) -> str {
     "Removed: ${r.removed}  Skipped: ${r.skipped}  Failed: ${r.failed}"
+}
+
+/// What to try next: a target and how many `-f` flags. `.None` once the queue is done.
+pub fn Removal.current(r: Removal) -> Option<(Target, u64)> {
+    if r.at >= r.queue.len() { return .None }
+    let t = r.queue[r.at]
+    let target = Target {
+        path: t.path.clone()
+        repo: t.repo.clone()
+        main: t.main
+        bare: t.bare
+        locked: t.locked
+        lock_reason: t.lock_reason.clone()
+    }
+    .Some((move target, r.force))
+}
+
+/// What an attempt means for whoever is asking.
+pub enum RemovalStep {
+    Removed { path: str }
+    /// Confirm before `current` is tried again with more force.
+    Ask { path: str, force: u64, question: Vec<str> }
+    /// This one cannot be removed; show why, then go on.
+    Error { path: str, output: Vec<str> }
+}
+
+pub fn Removal.apply(mut r: Removal, move attempt: Attempt) -> RemovalStep {
+    let path: str = if r.at < r.queue.len() { r.queue[r.at].path.clone() } else { "" }
+    match move attempt {
+        .Removed => {
+            r.removed += 1
+            r.at += 1
+            r.force = 0
+            .Removed { path }
+        }
+        .Escalate { force, question } => {
+            r.force = force
+            .Ask { path, force, question }
+        }
+        .Failed { output } => {
+            r.failed += 1
+            r.at += 1
+            r.force = 0
+            .Error { path, output }
+        }
+    }
+}
+
+/// The force prompt was declined: leave this one and go on.
+pub fn Removal.decline(mut r: Removal) {
+    if r.at >= r.queue.len() { return }
+    r.skipped += 1
+    r.at += 1
+    r.force = 0
+}
+
+/// Esc at a force prompt: leave this one and every one after it.
+pub fn Removal.abort(mut r: Removal) {
+    r.skipped += r.queue.len() - r.at
+    r.at = r.queue.len()
+    r.force = 0
+}
+
+/// What pressing Remove leads to.
+pub enum RemovalPlan {
+    /// Marks exist but none is visible under the filters.
+    NothingVisible { hidden: u64 }
+    /// A main checkout or bare repository.
+    Refused
+    /// Discovery or the measurement of a target has not finished.
+    Unready
+    /// Ask with `removal_question`, then drive `Removal`.
+    Confirm { queue: Vec<Target>, batch: bool, hidden: u64 }
+}
+
+/// With marks, the targets are the marked rows among `visible`; otherwise the `selected` one.
+pub fn plan_removal(wts: Vec<Worktree>, visible: Vec<u64>, marks: Set<str>, selected: u64, phase: Phase) -> RemovalPlan {
+    let queue: Vec<Target> = []
+    let batch = marks.len() > 0
+    let unready = phase == .Walking || phase == .Querying
+    for w in visible {
+        let wanted = if batch { marks.contains(wts[w].path) } else { w == selected }
+        if !wanted { continue }
+        if !wts[w].measured { unready = true }
+        queue.push(target_of(wts[w]))
+    }
+    let hidden: u64 = if batch { marks.len() - queue.len() } else { 0u64 }
+    if queue.len() == 0 { return .NothingVisible { hidden } }
+    if !batch && (queue[0].main || queue[0].bare) { return .Refused }
+    if unready { return .Unready }
+    .Confirm { queue, batch, hidden }
+}
+
+/// The one confirmation that lists every target.
+pub fn removal_question(queue: Vec<Target>, batch: bool, hidden: u64, home: str, sep: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    if batch {
+        lines.push("Remove ${queue.len()} worktree(s)?")
+        for t in queue { lines.push(short_path(t.path, home, sep)) }
+        if hidden > 0 { lines.push("($hidden marked row(s) hidden by filters are left alone)") }
+    } else if queue.len() > 0 {
+        lines.push("Remove worktree?")
+        lines.push(short_path(queue[0].path, home, sep))
+    }
+    lines.push("(git worktree remove)")
+    lines
 }

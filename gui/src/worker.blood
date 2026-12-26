@@ -1,0 +1,105 @@
+namespace wtdu.gui
+
+/// Work that touches the system, done off the thread that draws.
+pub enum Job {
+    Details { env: Vec<str>, worktree: wtdu.Worktree, home: str, sep: str }
+    Suggest { text: str, home: str, sep: str }
+    Remove { env: Vec<str>, target: wtdu.Target, force: u64 }
+    Shell { dir: str, os: str, terminal: str }
+    Open { dir: str, os: str }
+    Pick { typed: str, home: str, os: str }
+}
+
+pub enum Reply {
+    Details { path: str, lines: Vec<str> }
+    Suggested { text: str, found: Vec<str> }
+    Picked { path: str, failure: str }
+    Removed { attempt: wtdu.Attempt }
+    /// Whether something could be started, and what to say when not.
+    Launched { ok: bool, failure: str }
+}
+
+/// How many folder names are suggested.
+pub const SUGGESTIONS: u64 = 6
+
+/// Splits what was typed into the directory to list and the start of the name looked for.
+pub fn split_typed(typed: str, sep: str) -> (str, str) {
+    let i = typed.len()
+    while i > 0 {
+        i -= 1
+        if typed.byte(i) == sep.byte(0) || typed.byte(i) == '/' {
+            return (typed[0..i + 1].clone(), typed[i + 1..].clone())
+        }
+    }
+    ("", typed.clone())
+}
+
+/// The directory names in `names` that complete what was typed, as whole paths in the typed
+/// spelling. Hidden ones only once a dot is typed.
+pub fn suggestions_from(typed: str, names: Vec<str>, sep: str) -> Vec<str> {
+    let (head, start) = split_typed(typed, sep)
+    let found: Vec<str> = []
+    for n in names {
+        if !n.starts_with(start) || (n.starts_with(".") && !start.starts_with(".")) { continue }
+        found.push("$head$n")
+    }
+    found.sort_by { (a: str, b: str) -> Ordering => wtdu.cmp_str(wtdu.lower(a), wtdu.lower(b)) }
+    let out: Vec<str> = []
+    for f in found {
+        if out.len() == SUGGESTIONS { break }
+        if f != typed { out.push(f.clone()) }
+    }
+    out
+}
+
+priv fn suggest(typed: str, home: str, sep: str) -> Vec<str> needs { std.sys.Fs } {
+    // `~` alone completes to the home directory itself.
+    if typed == "~" { return ["~"] }
+    let (head, _) = split_typed(typed, sep)
+    let dir = if head.len() == 0 { "." } else { wtdu.expand_home(head, home) }
+    let names: Vec<str> = []
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            if e.kind is .Dir { names.push(e.name.clone()) }
+        }
+    } catch {
+        // A folder that cannot be read suggests nothing.
+        std.sys.IoError { .. } => { return [] }
+    }
+    suggestions_from(typed, names, sep)
+}
+
+/// `run_job`, and the folder dialog besides.
+pub fn run_any(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process, NativeShell } {
+    if job is .Pick { typed, home, os } {
+        let typed_dir = wtdu.expand_home(typed, home)
+        let start = if typed.len() > 0 && wtdu.is_dir(typed_dir) { typed_dir } else { home.clone() }
+        let (path, failure) = pick_folder(os, start)
+        return .Picked { path, failure }
+    }
+    run_job(move job)
+}
+
+pub fn run_job(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process } {
+    match move job {
+        .Details { env, worktree, home, sep } => {
+            let lines = wtdu.detail_lines(env, worktree, home, sep)
+            .Details { path: worktree.path.clone(), lines }
+        }
+        .Suggest { text, home, sep } => {
+            let found = suggest(text, home, sep)
+            .Suggested { text, found }
+        }
+        .Remove { env, target, force } => .Removed { attempt: wtdu.attempt_removal(env, target, force) }
+        // The dialog is the workers' own to show: see `run_any`.
+        .Pick { .. } => .Picked { path: "", failure: "" }
+        .Shell { dir, os, terminal } => {
+            let ok = start_first(terminal_launches(os, terminal, dir))
+            .Launched { ok, failure: "No terminal program was found" }
+        }
+        .Open { dir, os } => {
+            let ok = start_first([file_manager_launch(os, dir)])
+            .Launched { ok, failure: "No file manager could be started" }
+        }
+    }
+}

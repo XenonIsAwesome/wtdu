@@ -63,6 +63,10 @@ wtdu --json ~/code     # one JSON object
 |---|---|
 | ![Details](docs/screenshots/tui-details.png) | ![Removal](docs/screenshots/tui-remove.png) |
 
+Press `h` for the help panel:
+
+![The help panel: every key, flag and status letter](docs/screenshots/tui-help.png)
+
 The browser is coloured in the Blood language's red, `#dc1f3a` (terminals without true colour get the
 nearest shade; `NO_COLOR` turns colour off).
 

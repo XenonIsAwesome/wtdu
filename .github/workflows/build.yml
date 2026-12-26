@@ -165,6 +165,14 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/linux-gui-deps.sh
       - uses: ./.github/actions/install-blood
+      # Before the MSVC environment: the wrapper runs on this machine, not on the ARM64 one.
+      - name: Compiler wrapper for Windows ARM64
+        if: matrix.suffix == 'windows-aarch64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/armcc/bin"
+          clang -O2 -D_CRT_SECURE_NO_WARNINGS -o "$RUNNER_TEMP/armcc/bin/clang.exe" scripts/windows-arm64-cc.c
       - name: MSVC environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
@@ -189,6 +197,11 @@ jobs:
               program="$RUNNER_TEMP/wtdu-gui"
               ;;
             Windows)
+              if [ "$SUFFIX" = windows-aarch64 ]; then
+                cygpath -w "$(command -v clang)" > "$RUNNER_TEMP/armcc/bin/clang.exe.real"
+                BLOOD_CC="$(cygpath -w "$RUNNER_TEMP/armcc/bin/clang.exe")"
+                export BLOOD_CC
+              fi
               blood build --release --target "$TARGET" -o "$RUNNER_TEMP/wtdu-gui.exe" wtdu.gui.main
               program="$RUNNER_TEMP/wtdu-gui.exe"
               ;;

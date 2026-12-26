@@ -234,6 +234,7 @@ jobs:
           - { suffix: linux-x86_64, runner: ubuntu-22.04, experimental: false }
           - { suffix: linux-aarch64, runner: ubuntu-22.04-arm, experimental: false }
           - { suffix: windows-x86_64, runner: windows-2025, experimental: true }
+          - { suffix: windows-aarch64, runner: windows-11-arm, experimental: true }
           - { suffix: macos-arm64, runner: macos-15, experimental: false }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

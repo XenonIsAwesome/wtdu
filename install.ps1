@@ -25,9 +25,11 @@
         else { Invoke-WebRequest -UseBasicParsing -Uri "$from/$name" -OutFile $to }
     }
 
-    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+    # Not RuntimeInformation.OSArchitecture: it can be null in Windows PowerShell 5.1. A 32-bit
+    # shell has the machine's CPU in PROCESSOR_ARCHITEW6432.
+    $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $suffix = switch ($arch) {
-        'X64' { 'windows-x86_64' }
+        'AMD64' { 'windows-x86_64' }
         'Arm64' { 'windows-aarch64' }
         default { throw "wtdu install: no build for CPU '$arch'" }
     }

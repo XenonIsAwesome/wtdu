@@ -194,7 +194,7 @@ is the list of recently scanned folders, in `~/.local/state/wtdu`
 Linux (as root, the same under `/usr/local`):
 
 ```bash
-rm -r ~/.local/lib/wtdu-gui ~/.local/bin/wtdu-gui ~/.local/share/applications/wtdu-gui.desktop ~/.local/share/icons/hicolor/256x256/apps/wtdu-gui.png
+rm -r ~/.local/lib/wtdu-gui ~/.local/bin/wtdu-gui ~/.local/share/applications/wtdu.desktop ~/.local/share/icons/hicolor/256x256/apps/wtdu-gui.png
 ```
 
 macOS:

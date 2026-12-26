@@ -71,6 +71,12 @@ if [ -n "$suffix" ]; then
 
     # "Yes" at the prompt, then again to update in place.
     echo y > "$tmp/answer-yes"
+    # Left by an earlier install: the launcher under its old name, and a stale icon cache.
+    share="$tmp/home/.local/share"
+    mkdir -p "$share/applications" "$share/icons/hicolor"
+    touch "$share/applications/wtdu-gui.desktop"
+    echo stale > "$share/icons/hicolor/icon-theme.cache"
+    touch -t 200001010000 "$share/icons/hicolor/icon-theme.cache" "$share/icons/hicolor"
     tty="$tmp/answer-yes" install
     "$program" --version
     WTDU_GUI=1 install
@@ -78,9 +84,12 @@ if [ -n "$suffix" ]; then
     case "$suffix" in
         linux-*)
             if [ "$(id -u)" != 0 ]; then
-                desktop="$tmp/home/.local/share/applications/wtdu-gui.desktop"
+                desktop="$tmp/home/.local/share/applications/wtdu.desktop"
                 grep -q "^Exec=\"$tmp/home/.local/lib/wtdu-gui/wtdu-gui\"" "$desktop"
                 test -f "$tmp/home/.local/share/icons/hicolor/256x256/apps/wtdu-gui.png"
+                grep -q '^StartupWMClass=wtdu-gui$' "$desktop"
+                [ ! -e "$share/applications/wtdu-gui.desktop" ]
+                [ -n "$(find "$share/icons/hicolor" -maxdepth 0 -newer "$tmp/answer-yes")" ]
             fi
             ;;
         macos-*) test -x "$tmp/home/Applications/wtdu.app/Contents/MacOS/wtdu-gui" ;;

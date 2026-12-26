@@ -254,7 +254,7 @@ jobs:
         run: |
           set -euo pipefail
           if ldd "$HOME/.local/lib/wtdu-gui/wtdu-gui" | grep 'not found'; then exit 1; fi
-          test -f "$HOME/.local/share/applications/wtdu-gui.desktop"
+          test -f "$HOME/.local/share/applications/wtdu.desktop"
           status=0
           xvfb-run -a timeout 20 "$HOME/.local/bin/wtdu-gui" "$GITHUB_WORKSPACE" || status=$?
           # 124: still running when the time was up.

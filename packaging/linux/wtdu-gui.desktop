@@ -6,5 +6,6 @@ Comment=See and remove what git worktrees take on disk
 Exec="@PROGRAM@" %F
 Icon=wtdu-gui
 Terminal=false
+StartupWMClass=wtdu-gui
 Categories=Development;Utility;
 Keywords=git;worktree;disk;usage;

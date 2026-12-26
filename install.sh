@@ -144,7 +144,20 @@ gui_linux() { # unpacked
     ln -sf "$lib/wtdu-gui" "$dir/wtdu-gui"
     mkdir -p "$share/applications" "$share/icons/hicolor/256x256/apps"
     cp "$lib/wtdu-gui.png" "$share/icons/hicolor/256x256/apps/wtdu-gui.png"
-    sed "s|@PROGRAM@|$lib/wtdu-gui|" "$lib/wtdu-gui.desktop" > "$share/applications/wtdu-gui.desktop"
+    # Named after the window title, which is what a Wayland window calls itself; StartupWMClass in
+    # the file covers X11. An earlier install used the other name.
+    sed "s|@PROGRAM@|$lib/wtdu-gui|" "$lib/wtdu-gui.desktop" > "$share/applications/wtdu.desktop"
+    rm -f "$share/applications/wtdu-gui.desktop"
+    refresh_icons "$share/icons/hicolor"
+}
+
+# A desktop can go on reading an icon cache that predates the new icon. Touching the directory
+# marks such a cache as old; where there is one and GTK's tool is at hand, it is rebuilt.
+refresh_icons() { # theme directory
+    touch "$1" || true
+    if [ -f "$1/icon-theme.cache" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t -q "$1" || true
+    fi
 }
 
 gui_macos() { # unpacked

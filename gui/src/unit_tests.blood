@@ -272,3 +272,17 @@ test "arguments: the flags of wtdu without the printing ones" {
         assert refused
     }
 }
+
+test "folder dialogs: the folder travels as an argument, and what comes back loses its line end" {
+    let mac = folder_dialogs("macos", "/Users/a/it's here")
+    assert mac.len() == 1 && mac[0].program == "/usr/bin/osascript"
+    assert mac[0].args[mac[0].args.len() - 1] == "/Users/a/it's here"
+    assert !mac[0].args[3].contains("here")
+    let linux = folder_dialogs("linux", "/home/a")
+    assert linux.len() == 2 && linux[0].program == "zenity" && linux[1].program == "kdialog"
+    assert folder_dialogs("windows", "C:\\code").len() == 0
+    assert chosen_folder("/home/a/code\n") == "/home/a/code"
+    assert chosen_folder("/Users/a/code/\r\n") == "/Users/a/code"
+    assert chosen_folder("/\n") == "/"
+    assert chosen_folder("") == ""
+}

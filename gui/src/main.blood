@@ -1,7 +1,7 @@
 namespace wtdu.gui
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.os.Libc, std.tasks.PoolTasks } {
+    provide { std.sys.Host, ui.WindowHost, std.os.Libc, std.tasks.PoolTasks, FolderDialog } {
         run()
     }
 }
@@ -79,7 +79,7 @@ priv const SCANNERS: u64 = 3
 priv const HELPERS: u64 = 2
 
 priv fn run() -> u8 needs {
-    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost,
+    std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost, FolderDialog,
 } {
     let options = wtdu.Options {}
     try {
@@ -167,7 +167,7 @@ priv fn event_loop(
     os: str,
     terminal: str,
     status: u8,
-) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost } {
+) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, std.tasks.Tasks, ui.WindowHost, FolderDialog } {
     let w = ui.Scene.open<Msg>(4096, 1200.0, 800.0)
     let requests: std.sync.Channel<wtdu.ScanRequest> = std.sync.Channel.new(0)
     let events: std.sync.Channel<wtdu.ScanEvent> = std.sync.Channel.new(0)
@@ -188,7 +188,7 @@ priv fn event_loop(
                             let _ = wtdu.run_scan(next, live, events)
                         } else {
                             let job = jobs.recv()?
-                            match move replies.try_send(run_job(move job)) {
+                            match move replies.try_send(run_any(move job)) {
                                 .Ok(_) => {}
                                 .Err(_) => {}
                             }
@@ -237,6 +237,9 @@ priv fn event_loop(
                             sep: s.setup.sep.clone()
                         })
                     }
+                    .Pick { typed } => {
+                        pending += send(jobs, .Pick { typed: typed.clone(), home: s.setup.home.clone(), os: os.clone() })
+                    }
                     .Suggest { text } => {
                         pending += send(jobs, .Suggest { text: text.clone(), home: s.setup.home.clone(), sep: s.setup.sep.clone() })
                     }
@@ -278,6 +281,7 @@ priv fn event_loop(
                 match move reply {
                     .Details { path, lines } => { s.details_ready(path, move lines) }
                     .Suggested { text, found } => { s.suggested(text, move found) }
+                    .Picked { path, failure } => { s.picked(path, failure) }
                     .Removed { attempt } => { s.removal_done(move attempt) }
                     .Launched { ok, failure } => {
                         if !ok { s.message = failure.clone() }

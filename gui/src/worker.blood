@@ -7,11 +7,13 @@ pub enum Job {
     Remove { env: Vec<str>, target: wtdu.Target, force: u64 }
     Shell { dir: str, os: str, terminal: str }
     Open { dir: str, os: str }
+    Pick { typed: str, home: str, os: str }
 }
 
 pub enum Reply {
     Details { path: str, lines: Vec<str> }
     Suggested { text: str, found: Vec<str> }
+    Picked { path: str, failure: str }
     Removed { attempt: wtdu.Attempt }
     /// Whether something could be started, and what to say when not.
     Launched { ok: bool, failure: str }
@@ -67,6 +69,17 @@ priv fn suggest(typed: str, home: str, sep: str) -> Vec<str> needs { std.sys.Fs 
     suggestions_from(typed, names, sep)
 }
 
+/// `run_job`, and the folder dialog besides.
+pub fn run_any(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process, FolderDialog } {
+    if job is .Pick { typed, home, os } {
+        let typed_dir = wtdu.expand_home(typed, home)
+        let start = if typed.len() > 0 && wtdu.is_dir(typed_dir) { typed_dir } else { home.clone() }
+        let (path, failure) = pick_folder(os, start)
+        return .Picked { path, failure }
+    }
+    run_job(move job)
+}
+
 pub fn run_job(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process } {
     match move job {
         .Details { env, worktree, home, sep } => {
@@ -78,6 +91,8 @@ pub fn run_job(move job: Job) -> Reply needs { std.sys.Fs, std.sys.Process } {
             .Suggested { text, found }
         }
         .Remove { env, target, force } => .Removed { attempt: wtdu.attempt_removal(env, target, force) }
+        // The dialog is the workers' own to show: see `run_any`.
+        .Pick { .. } => .Picked { path: "", failure: "" }
         .Shell { dir, os, terminal } => {
             let ok = start_first(terminal_launches(os, terminal, dir))
             .Launched { ok, failure: "No terminal program was found" }

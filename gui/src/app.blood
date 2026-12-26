@@ -37,6 +37,8 @@ pub enum Msg {
     TakeSuggestion { at: u64 }
     Complete
     Scan
+    /// Choose a folder in the system's own dialog.
+    Browse
     Recent { at: u64 }
     Leave
     Folders
@@ -89,6 +91,8 @@ pub enum Msg {
 pub enum Effect {
     /// Check the folders and, when they are all there, call `begin_scan`.
     Start { dirs: Vec<str> }
+    /// Show the folder dialog, starting at `typed`, then call `picked`.
+    Pick { typed: str }
     Scan { request: wtdu.ScanRequest }
     /// Give up the running scan.
     Cancel
@@ -126,6 +130,8 @@ pub struct State {
     pub setup: Setup = Setup {}
     pub page: Page = .Folders
     pub path_text: str = ""
+    /// Whether the folder dialog is up.
+    pub picking: bool = false
     pub chosen: Vec<str> = []
     pub suggestions: Vec<str> = []
     pub recents: Recents = Recents {}
@@ -636,6 +642,19 @@ pub fn State.details_ready(mut s: State, path: str, move lines: Vec<str>) {
     }
 }
 
+/// The folder dialog was closed. `path` is empty when nothing was chosen.
+pub fn State.picked(mut s: State, path: str, failure: str) {
+    s.picking = false
+    if s.page != .Folders { return }
+    if failure.len() > 0 { s.folder_error = failure.clone() }
+    if path.len() > 0 {
+        s.path_text = wtdu.short_path(path, s.setup.home, s.setup.sep)
+        s.suggestions = []
+        s.folder_error = ""
+        s.focus_path = true
+    }
+}
+
 pub fn State.suggested(mut s: State, text: str, move found: Vec<str>) {
     if text == s.path_text { s.suggestions = found }
 }
@@ -854,6 +873,12 @@ pub fn State.update(mut s: State, move msg: Msg) {
             if text.len() == 0 { s.suggestions = [] } else { s.effects.push(.Suggest { text }) }
         }
         .AddFolder => { s.add_folder() }
+        .Browse => {
+            if !s.picking {
+                s.picking = true
+                s.effects.push(.Pick { typed: s.path_text.trim().clone() })
+            }
+        }
         .DropFolder { at } => {
             if at < s.chosen.len() {
                 let kept: Vec<str> = []
@@ -1093,6 +1118,7 @@ pub fn help_lines() -> Vec<str> {
         "c                  copy the path",
         "r                  rescan        O   choose folders",
         "h  F1              this help     q   quit",
+        "F4                 on the folder screen: browse for a folder",
         "Esc                leave a text field, close a dialog",
         "",
         "Flags:  * main checkout   ! missing   L locked   B bare",

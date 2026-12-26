@@ -160,7 +160,8 @@ It needs `git`, and on Linux a Vulkan driver and a few system libraries. On Ubun
 sudo apt-get install git libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers
 ```
 
-`libwgpu_native.so` comes in the archive and is found next to the program.
+`libwgpu_native.so` comes in the archive and is found next to the program. The Browse… button also
+needs `zenity` or `kdialog`, which most desktops already have.
 
 ### Using it
 
@@ -188,6 +189,7 @@ Every action has a button and a key:
 | `d`, Delete | Remove the marked worktrees, or the selected one |
 | `b`; `e`; `c` | Open a terminal; open the file manager; copy the path |
 | `r`; `O` | Rescan; choose folders |
+| F4 | On the folder screen, browse for a folder (the Browse… button) |
 | `h`, F1; `q` | Help; quit |
 
 Removal works as in the terminal: only `git worktree remove`, one question first, one more for each

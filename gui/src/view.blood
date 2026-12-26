@@ -716,6 +716,7 @@ priv fn draw_folders(s: State, mut v: ui.View<Msg>) {
     let bg = v.style(ui.Style { bg: .Some(background()), pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 20.0, specified: true } })
     v.col("folders", ui.Box { w: .Fill, h: .Fill, align: .Center, style: bg }) { mut v =>
         bind(mut v, .F { n: 1 }, .Help)
+        bind(mut v, .F { n: 4 }, .Browse)
         bind(mut v, .Char { ch: 'h' }, .Help)
         bind(mut v, .Char { ch: 'q' }, .Quit)
         bind(mut v, .Escape, .Leave)
@@ -731,13 +732,15 @@ priv fn draw_folders(s: State, mut v: ui.View<Msg>) {
                     label(mut v, "title", "wtdu", accent(), bold(28.0))
                     label(mut v, "about", "Choose the folders whose git worktrees to measure.", muted(), regular(13.0))
                     v.row("entry", ui.Box { h: fixed(BAR_H), gap: GAP, align: .Center }) { mut v =>
-                        v.field("path", "Folder to scan", s.path_text, ui.FieldSpec { w: fixed(width - 170.0), h: fixed(26.0) }, |move t: str| -> Msg {
+                        v.field("path", "Folder to scan", s.path_text, ui.FieldSpec { w: fixed(width - 260.0), h: fixed(26.0) }, |move t: str| -> Msg {
                             .PathTyped { text: t }
                         })
                         v.on_key(.Enter, ui.Mods {}, .Scan)
                         v.on_key(.Enter, ui.Mods { shift: true }, .AddFolder)
                         if s.suggestions.len() > 0 { v.on_key(.Tab, ui.Mods {}, .Complete) }
                         v.on_key(.Escape, ui.Mods {}, .Leave)
+                        v.on_key(.F { n: 4 }, ui.Mods {}, .Browse)
+                        button(mut v, "browse", "Browse…", .Browse)
                         button(mut v, "add", "Add", .AddFolder)
                         let go = button_look(mut v, true, true)
                         v.button_styled("scan", "Scan", go, .Scan)
@@ -772,7 +775,7 @@ priv fn draw_folders(s: State, mut v: ui.View<Msg>) {
         v.row("foot", ui.Box { w: fixed(width), h: fixed(BAR_H), gap: GAP, align: .Center }) { mut v =>
             button(mut v, "help", "Help", .Help)
             button(mut v, "quit", "Quit", .Quit)
-            label(mut v, "keys", "Enter scans, Shift+Enter adds another folder", muted(), regular(12.0))
+            label(mut v, "keys", "Enter scans, Shift+Enter adds another folder, F4 browses", muted(), regular(12.0))
         }
     }
 }

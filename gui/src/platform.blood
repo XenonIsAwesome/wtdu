@@ -55,6 +55,72 @@ pub fn file_manager_launch(os: str, dir: str) -> Launch {
     launch("xdg-open", [dir.clone()], dir)
 }
 
+/// The programs that can ask for a folder, best first, opening at `start`. Each prints what was
+/// chosen. Windows has none: its dialog is called directly (win/pick_folder.c).
+pub fn folder_dialogs(os: str, start: str) -> Vec<Launch> {
+    let title = "Choose a folder to scan"
+    if os == "macos" {
+        // The folder goes to the script as an argument, not as part of its text.
+        return [launch("/usr/bin/osascript", [
+            "-e", "on run argv",
+            "-e", "POSIX path of (choose folder with prompt \"$title\" default location (POSIX file (item 1 of argv)))",
+            "-e", "end run",
+            start.clone(),
+        ], start)]
+    }
+    if os == "windows" { return [] }
+    [
+        launch("zenity", ["--file-selection", "--directory", "--title=$title", "--filename=$start/"], start),
+        launch("kdialog", ["--title", title.clone(), "--getexistingdirectory", start.clone()], start),
+    ]
+}
+
+/// What a folder dialog printed, without the line end and the slash macOS adds.
+pub fn chosen_folder(printed: str) -> str {
+    let end = printed.len()
+    while end > 0 && (printed.byte(end - 1) == '\n' || printed.byte(end - 1) == '\r') { end -= 1 }
+    if end > 1 && printed.byte(end - 1) == '/' { end -= 1 }
+    printed[0..end].clone()
+}
+
+pub shareable extern service FolderDialog {
+    fn pick(start: [u8], mut out: [u8]) -> i32 = "wtdu_pick_folder";
+}
+
+/// Waits for the user to choose a folder. Returns it (empty when cancelled) and what to say when
+/// no dialog could be shown.
+pub fn pick_folder(os: str, start: str) -> (str, str) needs { std.sys.Process, FolderDialog } {
+    if os == "windows" {
+        let out = std.buf.filled<u8>(65536, 0u8)
+        let from: [u8] = start
+        let n = FolderDialog.pick(from, mut std.buf.slice_mut(mut out, 0, 65536))
+        if n < 0 { return ("", "The folder dialog could not be shown") }
+        if n == 0 { return ("", "") }
+        try {
+            let text = std.text.from_utf8_slice(std.buf.slice_mut(mut out, 0, n.to_u64()))?
+            return (text.clone(), "")
+        } catch {
+            std.Malformed { .. } => { return ("", "That folder's name cannot be read") }
+        }
+    }
+    for dialog in folder_dialogs(os, start) {
+        let cmd = std.sys.command(dialog.program)
+        for a in dialog.args { std.sys.arg(mut cmd, a) }
+        try {
+            let out = std.sys.Process.run_status(cmd)?
+            // Any other ending is the user closing the dialog.
+            let chose = match out.status {
+                .Code { code } => code == 0
+                _ => false
+            }
+            return (if chose { chosen_folder(out.stdout) } else { "" }, "")
+        } catch {
+            std.sys.IoError { .. } => { continue }
+        }
+    }
+    ("", "No folder dialog: install zenity or kdialog, or type the path")
+}
+
 /// Starts the first of `candidates` that can be started, detached from this process.
 pub fn start_first(candidates: Vec<Launch>) -> bool needs { std.sys.Process } {
     for c in candidates {

@@ -1,3 +1,5 @@
+<img src="packaging/wtdu-gui.png" alt="wtdu icon" align="right" width="128">
+
 # wtdu
 
 **W**ork**T**ree **D**isk **U**sage: an ncdu-style terminal browser for the disk space taken by git

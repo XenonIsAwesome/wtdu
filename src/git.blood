@@ -65,11 +65,18 @@ pub fn git_available(env: Vec<str>) -> bool needs { std.sys.Process } {
 
 pub const LIST_TIMEOUT_NS: u64 = 30_000_000_000
 
-/// The worktrees of the repository at `dir`; a failure or timeout yields none.
-pub fn list_worktrees(env: Vec<str>, dir: str) -> Vec<Record> needs { std.sys.Process } {
+/// The worktrees of the repository at `dir`. On a failure or timeout there are none, and the
+/// second value says why (git's first line).
+pub fn list_worktrees(env: Vec<str>, dir: str) -> (Vec<Record>, str) needs { std.sys.Process } {
     let out = run_git(env, ["-C", dir.clone(), "worktree", "list", "--porcelain"], "", LIST_TIMEOUT_NS)
-    if !out.ok { return [] }
-    parse_porcelain(out.stdout)
+    if !out.ok { return ([], first_line(out.text)) }
+    (parse_porcelain(out.stdout), "")
+}
+
+priv fn first_line(text: str) -> str {
+    let end = 0u64
+    while end < text.len() && text.byte(end) != '\n' && text.byte(end) != '\r' { end += 1 }
+    if end == 0 { "git failed or took too long" } else { text[0..end].clone() }
 }
 
 /// `.Modified` when `git status --porcelain` reports anything, `.Unknown` when it fails.

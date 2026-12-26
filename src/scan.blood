@@ -6,6 +6,8 @@ pub enum ScanEvent {
     Walking { scan: u64, dirs: u64, found: u64 }
     Querying { scan: u64, done: u64, total: u64 }
     Found { scan: u64, worktree: Worktree }
+    /// git could not list the worktrees of a repository that was found.
+    Unreadable { scan: u64, why: str }
     Measuring { scan: u64, total: u64 }
     Sized { scan: u64, path: str, size: u64 }
     /// Every file under a measured worktree, when the request asked for it. Sent before `Sized`.
@@ -147,7 +149,8 @@ priv fn discover_all(
                 try {
                     let dir = walk.candidates.recv()?
                     if superseded(live, scan) { break }
-                    let records = list_worktrees(req.env, dir)
+                    let (records, failure) = list_worktrees(req.env, dir)
+                    if failure.len() > 0 { publish(events, .Unreadable { scan, why: failure.clone() }) }
                     let fresh = seen.with { mut s => worktrees_of(records, mut s, is_windows()) }
                     for w in fresh {
                         let (_, _) = first_ns.compare_exchange(0, timer.elapsed_ns(), std.sync.Ordering.AcqRel, std.sync.Ordering.Acquire)

@@ -18,6 +18,9 @@ pub struct Board {
     pub found: u64 = 0
     pub done: u64 = 0
     pub total: u64 = 0
+    /// Repositories git could not read, and what it said about the last one.
+    pub unreadable: u64 = 0
+    pub why: str = ""
 }
 
 pub fn Board.apply(mut b: Board, ev: ScanEvent) {
@@ -40,6 +43,11 @@ pub fn Board.apply(mut b: Board, ev: ScanEvent) {
             if scan != b.scan || b.index.contains(worktree.path) { return }
             b.index.insert(worktree.path.clone(), b.wts.len())
             b.wts.push(worktree.clone())
+        }
+        .Unreadable { scan, why } => {
+            if scan != b.scan { return }
+            b.unreadable += 1
+            b.why = why.clone()
         }
         .Measuring { scan, total } => {
             if scan != b.scan { return }
@@ -91,6 +99,8 @@ pub fn Board.restart(mut b: Board) {
     b.found = 0
     b.done = 0
     b.total = 0
+    b.unreadable = 0
+    b.why = ""
 }
 
 /// An empty board for scan number `scan`.

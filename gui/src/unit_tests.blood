@@ -286,3 +286,15 @@ test "folder dialogs: the folder travels as an argument, and what comes back los
     assert chosen_folder("/\n") == "/"
     assert chosen_folder("") == ""
 }
+
+test "status: an empty scan says whether nothing was there or git refused it" {
+    let s = State {}
+    s.begin_scan(["/nowhere"])
+    s.apply(.Walking { scan: s.scan, dirs: 7, found: 0 })
+    s.apply(.Finished { scan: s.scan })
+    assert status_text(s) == "No git repositories found (7 directories searched)"
+    s.begin_scan(["/nowhere"])
+    s.apply(.Unreadable { scan: s.scan, why: "fatal: detected dubious ownership" })
+    s.apply(.Finished { scan: s.scan })
+    assert status_text(s) == "0 worktrees found. git could not read 1 repositories: fatal: detected dubious ownership"
+}

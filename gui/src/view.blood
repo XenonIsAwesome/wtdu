@@ -459,7 +459,13 @@ pub fn status_text(s: State) -> str {
         }
         .Finished => {
             let total = if s.model.nodes.len() > 0 { s.model.nodes[0].size } else { 0u64 }
-            "${s.model.wts.len()} of ${b.wts.len()} worktrees, ${wtdu.fmt_size_trimmed(total)} in worktree files"
+            if b.unreadable > 0 {
+                "${b.wts.len()} worktrees found. git could not read ${b.unreadable} repositories: ${b.why}"
+            } else if b.wts.len() == 0 {
+                "No git repositories found (${b.dirs} directories searched)"
+            } else {
+                "${s.model.wts.len()} of ${b.wts.len()} worktrees, ${wtdu.fmt_size_trimmed(total)} in worktree files"
+            }
         }
     }
 }
